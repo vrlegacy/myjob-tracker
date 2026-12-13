@@ -82,13 +82,13 @@
   dialog h2 { margin: 0; font-size: 16px; }
   .parts { font-size: 12px; color: var(--muted); }
   header { flex-wrap: wrap; }
-  #runState { font-size: 12px; }
-  #runState a { color: var(--accent); cursor: pointer; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px;
-         background: var(--s-skipped); vertical-align: middle; }
-  .dot.on { background: var(--s-offer); }
-  #logText { max-height: 60vh; overflow: auto; background: var(--bg); border: 1px solid var(--line);
-             border-radius: 6px; padding: 10px; font-size: 12px; white-space: pre-wrap; margin: 12px 0; }
+  .cmd { display: flex; gap: 8px; align-items: center; background: var(--bg); border: 1px solid var(--line);
+         border-radius: 6px; padding: 8px 10px; margin: 6px 0 12px; }
+  .cmd code { flex: 1; overflow-x: auto; white-space: nowrap; font-size: 13px; }
+  dialog.wide { width: min(1100px, calc(100vw - 32px)); }
+  .runs table { min-width: 900px; }
+  .runs td { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #runsTotals { margin: 6px 0 10px; }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text);
            color: var(--bg); padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s;
            pointer-events: none; }
@@ -105,8 +105,8 @@
 <body>
 <header>
   <h1>Job Tracker</h1>
-  <span id="runState" class="muted"></span>
-  <button id="runBtn" class="primary" hidden title="Run the job search on your Mac now">Run now</button>
+  <button id="runsBtn" hidden title="Past runs, AI tokens and cost">Runs</button>
+  <button id="runBtn" class="primary" hidden title="How to run the job search on your Mac">Run now</button>
   <span id="who" class="muted"></span>
   <button id="addBtn" hidden>Add job</button>
   <button id="signOutBtn" hidden>Sign out</button>
@@ -196,10 +196,33 @@
     </div>
   </form>
 </dialog>
-<dialog id="logDlg">
+<dialog id="runDlg">
   <form method="dialog" style="display:block">
-    <h2 id="logTitle">Last run</h2>
-    <pre id="logText"></pre>
+    <h2>Run the job search</h2>
+    <p class="muted">It runs on your Mac. Open Terminal and paste:</p>
+    <div class="cmd"><code id="cmdFull">cd ~/VR/myjob && scripts/daily.sh</code>
+      <button type="button" data-copy="cmdFull">Copy</button></div>
+    <p class="muted">Full run: reads new job emails and careers sites, opens each job page,
+      has the AI read years asked and skills (Sarvam, then Gemini), scores, and adds rows to
+      the sheet and this table. Then retrains your taste model. Takes about 5–10 minutes.</p>
+    <p class="muted">Try it without writing anything:</p>
+    <div class="cmd"><code id="cmdDry">cd ~/VR/myjob && uv run myjob run --dry-run</code>
+      <button type="button" data-copy="cmdDry">Copy</button></div>
+    <p class="muted">Other options: <code>--no-sites</code> (emails only), <code>--no-ai</code>
+      (rules only, no AI cost). When it finishes, open <b>Runs</b> to see tokens and cost.</p>
+    <div class="actions"><button>Close</button></div>
+  </form>
+</dialog>
+<dialog id="runsDlg" class="wide">
+  <form method="dialog" style="display:block">
+    <h2>Runs</h2>
+    <div id="runsTotals" class="muted"></div>
+    <div class="tablewrap runs"><table>
+      <thead><tr><th>When</th><th>Took</th><th>Kind</th><th>Status</th><th>Emails</th>
+        <th>Jobs found</th><th>Rows added</th><th>AI reads</th><th>Tokens in / out</th>
+        <th>Est. cost</th><th>By provider</th></tr></thead>
+      <tbody id="runsRows"></tbody>
+    </table></div>
     <div class="actions"><button>Close</button></div>
   </form>
 </dialog>
@@ -253,11 +276,9 @@ function showSession(session) {
   shownUser = user;
   $("login").hidden = !!user;
   $("app").hidden = !user;
-  $("addBtn").hidden = $("signOutBtn").hidden = $("runBtn").hidden = !user;
-  $("runState").hidden = !user;
+  $("addBtn").hidden = $("signOutBtn").hidden = $("runBtn").hidden = $("runsBtn").hidden = !user;
   $("who").textContent = user || "";
-  clearTimeout(runTimer);
-  if (user) { load(); refreshRun(); }
+  if (user) load();
 }
 
 $("login").addEventListener("submit", async (e) => {
@@ -300,72 +321,58 @@ async function saveStatus(job, status) {
   job.status = status; toast(`${job.company}: ${status}`); render();
 }
 
-// ---------- Run now (handled by `myjob agent` on the Mac) ----------
-let runTimer = null, lastRun = null;
-const AGENT_FRESH_MS = 60_000;
+// ---------- Run now (shows the command) and run history ----------
+$("runBtn").onclick = () => $("runDlg").showModal();
+document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+  const text = $(b.dataset.copy).textContent;
+  try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+  catch { b.textContent = "Select & copy"; }
+  setTimeout(() => (b.textContent = "Copy"), 1500);
+}));
 
-function ago(ts) {
-  const s = Math.round((Date.now() - new Date(ts)) / 1000);
-  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago`
-       : new Date(ts).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+const rupees = (n) => "₹" + Number(n || 0).toFixed(Number(n) < 1 ? 3 : 2);
+const num = (n) => n == null ? "" : Number(n).toLocaleString();
+function took(r) {
+  if (!r.started_at || !r.finished_at) return "";
+  const s = Math.round((new Date(r.finished_at) - new Date(r.started_at)) / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 }
 
-async function refreshRun() {
-  clearTimeout(runTimer);
-  const [agentRes, runRes] = await Promise.all([
-    db.from("myjob_agent").select("seen_at, host").maybeSingle(),
-    db.from("myjob_runs").select("*").order("id", { ascending: false }).limit(1).maybeSingle(),
-  ]);
-  if (agentRes.error || runRes.error) {
-    $("runState").textContent = "Run status unavailable: " + (agentRes.error || runRes.error).message;
-    runTimer = setTimeout(refreshRun, 30_000);
+$("runsBtn").onclick = async () => {
+  $("runsRows").replaceChildren(el("tr", {}, el("td", { colSpan: 11, className: "muted", textContent: "Loading…" })));
+  $("runsTotals").textContent = "";
+  $("runsDlg").showModal();
+  const { data, error } = await db.from("myjob_runs").select("*")
+    .order("started_at", { ascending: false, nullsFirst: false }).limit(100);
+  if (error) {
+    $("runsRows").replaceChildren(el("tr", {}, el("td", { colSpan: 11, className: "error", textContent: error.message })));
     return;
   }
-  const seen = agentRes.data?.seen_at;
-  const online = seen && Date.now() - new Date(seen) < AGENT_FRESH_MS;
-  const run = runRes.data;
-  const busy = run && (run.status === "queued" || run.status === "running");
-  if (lastRun && busy === false && lastRun.id === run?.id && lastRun.status !== run.status) {
-    toast(run.status === "done" ? "Run finished" : "Run failed — see log");
-    load();
-  }
-  lastRun = run;
-
-  const parts = [el("span", { className: "dot" + (online ? " on" : "") }),
-    online ? "Mac agent online" : seen ? `Mac agent offline (seen ${ago(seen)})` : "Mac agent not set up"];
-  if (run) {
-    const label = run.status === "queued" ? (online ? " · Starting…" : " · Queued, waits for the Mac")
-      : run.status === "running" ? ` · Running since ${ago(run.started_at)}…`
-      : ` · Last run ${run.status} ${ago(run.finished_at || run.requested_at)} `;
-    parts.push(label);
-    if (run.log) {
-      const a = el("a", { textContent: "log" });
-      a.onclick = () => showLog(run);
-      parts.push(a);
-    }
-  }
-  $("runState").replaceChildren(...parts);
-  $("runBtn").disabled = !!busy;
-  $("runBtn").textContent = busy ? "Running…" : "Run now";
-  runTimer = setTimeout(refreshRun, busy ? 4_000 : 30_000);
-}
-
-function showLog(run) {
-  $("logTitle").textContent = `Run #${run.id} — ${run.status}` +
-    (run.exit_code != null ? ` (exit ${run.exit_code})` : "") + (run.dry_run ? " · dry run" : "");
-  $("logText").textContent = run.log || "(no output)";
-  $("logDlg").showModal();
-}
-
-$("runBtn").onclick = async () => {
-  const dot = $("runState").querySelector(".dot");
-  if (!dot?.classList.contains("on") &&
-      !confirm("The agent on your Mac isn't online. Queue the run anyway? It starts when the Mac's agent comes back.")) return;
-  $("runBtn").disabled = true;
-  const { error } = await db.from("myjob_runs").insert({ dry_run: false, no_sites: false });
-  if (error) { toast("Could not start: " + error.message); $("runBtn").disabled = false; return; }
-  toast("Run requested");
-  refreshRun();
+  const runs = data.filter((r) => r.started_at);
+  const month = new Date().toISOString().slice(0, 7);
+  const sum = (list, k) => list.reduce((a, r) => a + Number(r[k] || 0), 0);
+  const thisMonth = runs.filter((r) => r.started_at.slice(0, 7) === month);
+  $("runsTotals").textContent = `This month: ${thisMonth.length} runs · ` +
+    `${num(sum(thisMonth, "input_tokens") + sum(thisMonth, "output_tokens"))} tokens · ` +
+    `est. ${rupees(sum(thisMonth, "cost_inr"))}   |   Last ${runs.length} runs: est. ${rupees(sum(runs, "cost_inr"))}`;
+  $("runsRows").replaceChildren(...(runs.length ? runs.map((r) => {
+    const by = Object.entries(r.ai_usage || {})
+      .map(([n, u]) => `${n}: ${u.calls} calls, ${rupees(u.cost_inr)}`).join(" · ");
+    const status = el("td", { textContent: r.status, className: r.status === "failed" ? "error" : "" });
+    if (r.error) status.title = r.error;
+    return el("tr", {},
+      el("td", { textContent: new Date(r.started_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) }),
+      el("td", { textContent: took(r) }),
+      el("td", { textContent: r.dry_run ? "dry run" : "real" + (r.no_sites ? " (no sites)" : "") }),
+      status,
+      el("td", { className: "num", textContent: num(r.emails) }),
+      el("td", { className: "num", textContent: num(r.jobs_found) }),
+      el("td", { className: "num", textContent: num(r.rows_added) }),
+      el("td", { className: "num", textContent: `${num(r.ai_calls)}${r.ai_cached ? ` (+${r.ai_cached} cached)` : ""}` }),
+      el("td", { className: "num", textContent: `${num(r.input_tokens)} / ${num(r.output_tokens)}` }),
+      el("td", { className: "num", textContent: rupees(r.cost_inr) }),
+      el("td", { className: "muted", textContent: by || "AI off" }));
+  }) : [el("tr", {}, el("td", { colSpan: 11, className: "muted", textContent: "No runs recorded yet." }))]));
 };
 
 // ---------- filters ----------
