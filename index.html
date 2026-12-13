@@ -74,6 +74,14 @@
   dialog .actions .left { margin-right: auto; }
   dialog h2 { margin: 0; font-size: 16px; }
   .parts { font-size: 12px; color: var(--muted); }
+  header { flex-wrap: wrap; }
+  #runState { font-size: 12px; }
+  #runState a { color: var(--accent); cursor: pointer; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px;
+         background: var(--s-skipped); vertical-align: middle; }
+  .dot.on { background: var(--s-offer); }
+  #logText { max-height: 60vh; overflow: auto; background: var(--bg); border: 1px solid var(--line);
+             border-radius: 6px; padding: 10px; font-size: 12px; white-space: pre-wrap; margin: 12px 0; }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text);
            color: var(--bg); padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s;
            pointer-events: none; }
@@ -90,6 +98,8 @@
 <body>
 <header>
   <h1>Job Tracker</h1>
+  <span id="runState" class="muted"></span>
+  <button id="runBtn" class="primary" hidden title="Run the job search on your Mac now">Run now</button>
   <span id="who" class="muted"></span>
   <button id="addBtn" hidden>Add job</button>
   <button id="signOutBtn" hidden>Sign out</button>
@@ -164,6 +174,13 @@
     </div>
   </form>
 </dialog>
+<dialog id="logDlg">
+  <form method="dialog" style="display:block">
+    <h2 id="logTitle">Last run</h2>
+    <pre id="logText"></pre>
+    <div class="actions"><button>Close</button></div>
+  </form>
+</dialog>
 <datalist id="sourceList"></datalist>
 <div id="toast" role="status"></div>
 
@@ -212,9 +229,11 @@ function showSession(session) {
   shownUser = user;
   $("login").hidden = !!user;
   $("app").hidden = !user;
-  $("addBtn").hidden = $("signOutBtn").hidden = !user;
+  $("addBtn").hidden = $("signOutBtn").hidden = $("runBtn").hidden = !user;
+  $("runState").hidden = !user;
   $("who").textContent = user || "";
-  if (user) load();
+  clearTimeout(runTimer);
+  if (user) { load(); refreshRun(); }
 }
 
 $("login").addEventListener("submit", async (e) => {
@@ -247,6 +266,74 @@ async function saveStatus(job, status) {
   if (error) { toast("Not saved: " + error.message); render(); return; }
   job.status = status; toast(`${job.company}: ${status}`); render();
 }
+
+// ---------- Run now (handled by `myjob agent` on the Mac) ----------
+let runTimer = null, lastRun = null;
+const AGENT_FRESH_MS = 60_000;
+
+function ago(ts) {
+  const s = Math.round((Date.now() - new Date(ts)) / 1000);
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago`
+       : new Date(ts).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+}
+
+async function refreshRun() {
+  clearTimeout(runTimer);
+  const [agentRes, runRes] = await Promise.all([
+    db.from("myjob_agent").select("seen_at, host").maybeSingle(),
+    db.from("myjob_runs").select("*").order("id", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  if (agentRes.error || runRes.error) {
+    $("runState").textContent = "Run status unavailable: " + (agentRes.error || runRes.error).message;
+    runTimer = setTimeout(refreshRun, 30_000);
+    return;
+  }
+  const seen = agentRes.data?.seen_at;
+  const online = seen && Date.now() - new Date(seen) < AGENT_FRESH_MS;
+  const run = runRes.data;
+  const busy = run && (run.status === "queued" || run.status === "running");
+  if (lastRun && busy === false && lastRun.id === run?.id && lastRun.status !== run.status) {
+    toast(run.status === "done" ? "Run finished" : "Run failed — see log");
+    load();
+  }
+  lastRun = run;
+
+  const parts = [el("span", { className: "dot" + (online ? " on" : "") }),
+    online ? "Mac agent online" : seen ? `Mac agent offline (seen ${ago(seen)})` : "Mac agent not set up"];
+  if (run) {
+    const label = run.status === "queued" ? (online ? " · Starting…" : " · Queued, waits for the Mac")
+      : run.status === "running" ? ` · Running since ${ago(run.started_at)}…`
+      : ` · Last run ${run.status} ${ago(run.finished_at || run.requested_at)} `;
+    parts.push(label);
+    if (run.log) {
+      const a = el("a", { textContent: "log" });
+      a.onclick = () => showLog(run);
+      parts.push(a);
+    }
+  }
+  $("runState").replaceChildren(...parts);
+  $("runBtn").disabled = !!busy;
+  $("runBtn").textContent = busy ? "Running…" : "Run now";
+  runTimer = setTimeout(refreshRun, busy ? 4_000 : 30_000);
+}
+
+function showLog(run) {
+  $("logTitle").textContent = `Run #${run.id} — ${run.status}` +
+    (run.exit_code != null ? ` (exit ${run.exit_code})` : "") + (run.dry_run ? " · dry run" : "");
+  $("logText").textContent = run.log || "(no output)";
+  $("logDlg").showModal();
+}
+
+$("runBtn").onclick = async () => {
+  const dot = $("runState").querySelector(".dot");
+  if (!dot?.classList.contains("on") &&
+      !confirm("The agent on your Mac isn't online. Queue the run anyway? It starts when the Mac's agent comes back.")) return;
+  $("runBtn").disabled = true;
+  const { error } = await db.from("myjob_runs").insert({ dry_run: false, no_sites: false });
+  if (error) { toast("Could not start: " + error.message); $("runBtn").disabled = false; return; }
+  toast("Run requested");
+  refreshRun();
+};
 
 // ---------- filters ----------
 function fillSources() {
