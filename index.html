@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Tracker</title>
+<meta name="robots" content="noindex">
+<style>
+  :root {
+    --bg: #f7f7f5; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e2dd;
+    --accent: #2f5fd0; --accent-text: #ffffff; --danger: #b3261e; --row-hover: #f1f0ec;
+    --chip: #efeee9;
+    --s-new: #6b6b66; --s-applied: #2f5fd0; --s-interviewing: #8a5a00; --s-offer: #1f7a3a;
+    --s-rejected: #b3261e; --s-skipped: #9a9a94;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161615; --panel: #1f1f1d; --text: #ecebe6; --muted: #a09f99; --line: #34332f;
+      --accent: #7aa2ff; --accent-text: #10131a; --danger: #ff8a80; --row-hover: #262624;
+      --chip: #2b2a27;
+      --s-new: #a09f99; --s-applied: #7aa2ff; --s-interviewing: #f0b85a; --s-offer: #6fd08c;
+      --s-rejected: #ff8a80; --s-skipped: #75746f;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 16px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 17px; margin: 0; flex: 1; }
+  main { padding: 16px; max-width: 1500px; margin: 0 auto; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  input, select, textarea { background: var(--panel); border: 1px solid var(--line);
+                            border-radius: 6px; padding: 6px 8px; min-width: 0; }
+  button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px;
+           padding: 6px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  .muted { color: var(--muted); }
+  .filters { display: grid; gap: 8px; margin-bottom: 12px;
+             grid-template-columns: 2fr repeat(4, minmax(110px, 1fr)) auto; align-items: end; }
+  .filters label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .statusbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 2px 10px; font-size: 12px;
+          border: 1px solid transparent; cursor: pointer; }
+  .chip[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+  .tablewrap { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; min-width: 960px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; white-space: nowrap; cursor: pointer;
+       user-select: none; position: sticky; top: 0; background: var(--panel); }
+  th[data-sort]::after { content: " " attr(data-sort); }
+  tbody tr:hover { background: var(--row-hover); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td .role { font-weight: 600; }
+  td select { padding: 3px 6px; font-size: 13px; }
+  .s-New { color: var(--s-new); } .s-Applied { color: var(--s-applied); }
+  .s-Interviewing { color: var(--s-interviewing); } .s-Offer { color: var(--s-offer); }
+  .s-Rejected { color: var(--s-rejected); } .s-Skipped { color: var(--s-skipped); }
+  .notes { max-width: 260px; color: var(--muted); white-space: pre-wrap; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  .login { max-width: 340px; margin: 10vh auto; display: grid; gap: 10px; background: var(--panel);
+           padding: 24px; border: 1px solid var(--line); border-radius: 10px; }
+  .error { color: var(--danger); white-space: pre-wrap; }
+  dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text);
+           width: min(760px, calc(100vw - 32px)); padding: 0; }
+  dialog::backdrop { background: rgb(0 0 0 / .35); }
+  dialog form { display: grid; gap: 10px; padding: 18px; grid-template-columns: 1fr 1fr; }
+  dialog form label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  dialog .full { grid-column: 1 / -1; }
+  dialog .actions { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog .actions .left { margin-right: auto; }
+  dialog h2 { margin: 0; font-size: 16px; }
+  .parts { font-size: 12px; color: var(--muted); }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text);
+           color: var(--bg); padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s;
+           pointer-events: none; }
+  #toast.show { opacity: 1; }
+  @media (max-width: 800px) {
+    .filters { grid-template-columns: 1fr 1fr; }
+    .filters .search { grid-column: 1 / -1; }
+    dialog form { grid-template-columns: 1fr; }
+  }
+</style>
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+</head>
+<body>
+<header>
+  <h1>Job Tracker</h1>
+  <span id="who" class="muted"></span>
+  <button id="addBtn" hidden>Add job</button>
+  <button id="signOutBtn" hidden>Sign out</button>
+</header>
+
+<main>
+  <form id="login" class="login" hidden>
+    <strong>Sign in</strong>
+    <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+    <input id="password" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button class="primary">Sign in</button>
+    <div id="loginError" class="error"></div>
+  </form>
+
+  <section id="app" hidden>
+    <div class="filters">
+      <label class="search">Search
+        <input id="q" type="search" placeholder="Company, role, location, reason, notes…">
+      </label>
+      <label>Source <select id="fSource"><option value="">All</option></select></label>
+      <label>Min match <input id="fMatch" type="number" min="0" max="100" step="5" placeholder="0"></label>
+      <label>Found since <input id="fSince" type="date"></label>
+      <label>Location <input id="fLoc" type="text" placeholder="e.g. Remote"></label>
+      <button id="clearBtn" type="button">Clear</button>
+    </div>
+    <div class="statusbar" id="statusChips"></div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr>
+          <th data-key="date_found">Found</th>
+          <th data-key="company">Company</th>
+          <th data-key="role">Role</th>
+          <th data-key="location">Location</th>
+          <th data-key="experience">Exp.</th>
+          <th data-key="salary">Salary</th>
+          <th data-key="match">Match</th>
+          <th data-key="source">Source</th>
+          <th data-key="status">Status</th>
+          <th data-key="notes">Notes</th>
+          <th></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="empty" class="empty" hidden></div>
+    </div>
+  </section>
+  <div id="fatal" class="error"></div>
+</main>
+
+<dialog id="editor">
+  <form method="dialog" id="editForm">
+    <h2 class="full" id="editTitle">Job</h2>
+    <label>Company <input name="company" required></label>
+    <label>Role <input name="role" required></label>
+    <label>Location <input name="location"></label>
+    <label>Experience <input name="experience"></label>
+    <label>Salary <input name="salary"></label>
+    <label>Match (0–100) <input name="match" type="number" min="0" max="100"></label>
+    <label>Source <input name="source" list="sourceList"></label>
+    <label>Status <select name="status"></select></label>
+    <label>Date found <input name="date_found" type="date"></label>
+    <label>Link <input name="link" type="url" placeholder="https://"></label>
+    <label class="full">Notes <textarea name="notes" rows="3"></textarea></label>
+    <label class="full">Why it fits / gaps <textarea name="reason" rows="2"></textarea></label>
+    <label class="full">Description <textarea name="description" rows="6"></textarea></label>
+    <div class="full parts" id="parts"></div>
+    <div class="full error" id="editError"></div>
+    <div class="full actions">
+      <button type="button" class="danger left" id="deleteBtn">Delete</button>
+      <button type="button" id="cancelBtn">Cancel</button>
+      <button class="primary" id="saveBtn">Save</button>
+    </div>
+  </form>
+</dialog>
+<datalist id="sourceList"></datalist>
+<div id="toast" role="status"></div>
+
+<script>
+const TABLE = "myjob_jobs";
+const STATUSES = ["New", "Applied", "Interviewing", "Offer", "Rejected", "Skipped"];
+const FIELDS = ["company", "role", "location", "experience", "salary", "match", "source",
+                "status", "date_found", "link", "notes", "reason", "description"];
+const $ = (id) => document.getElementById(id);
+
+let db, jobs = [], editing = null;
+let sort = { key: "date_found", dir: -1 };
+const activeStatuses = new Set();
+
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove("show"), 2200);
+}
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  Object.assign(n, props);
+  for (const k of kids) if (k != null) n.append(k);
+  return n;
+}
+function safeUrl(u) {
+  try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; }
+}
+
+// ---------- startup & auth ----------
+(async function start() {
+  const cfg = window.MYJOB_CONFIG || {};
+  if (!cfg.supabaseUrl || !cfg.supabaseAnonKey || cfg.supabaseAnonKey.startsWith("PASTE_")) {
+    $("fatal").textContent = "Set supabaseUrl and supabaseAnonKey in docs/config.js.";
+    return;
+  }
+  db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+  const { data } = await db.auth.getSession();
+  showSession(data.session);
+  db.auth.onAuthStateChange((_e, session) => showSession(session));
+})();
+
+let shownUser = null;
+function showSession(session) {
+  const user = session?.user?.email || null;
+  if (user === shownUser) return;
+  shownUser = user;
+  $("login").hidden = !!user;
+  $("app").hidden = !user;
+  $("addBtn").hidden = $("signOutBtn").hidden = !user;
+  $("who").textContent = user || "";
+  if (user) load();
+}
+
+$("login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  $("loginError").textContent = "";
+  const { error } = await db.auth.signInWithPassword({
+    email: $("email").value.trim(), password: $("password").value,
+  });
+  if (error) $("loginError").textContent = error.message;
+});
+$("signOutBtn").onclick = () => db.auth.signOut();
+
+// ---------- data ----------
+async function load() {
+  const all = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db.from(TABLE).select("*").range(from, from + 999);
+    if (error) { $("fatal").textContent = "Could not load jobs: " + error.message; return; }
+    all.push(...data);
+    if (data.length < 1000) break;
+  }
+  jobs = all;
+  $("fatal").textContent = "";
+  fillSources();
+  render();
+}
+
+async function saveStatus(job, status) {
+  const { error } = await db.from(TABLE).update({ status }).eq("job_key", job.job_key);
+  if (error) { toast("Not saved: " + error.message); render(); return; }
+  job.status = status; toast(`${job.company}: ${status}`); render();
+}
+
+// ---------- filters ----------
+function fillSources() {
+  const sources = [...new Set(jobs.map((j) => j.source).filter(Boolean))].sort();
+  const sel = $("fSource"), keep = sel.value;
+  sel.replaceChildren(el("option", { value: "", textContent: "All" }),
+    ...sources.map((s) => el("option", { value: s, textContent: s })));
+  sel.value = sources.includes(keep) ? keep : "";
+  $("sourceList").replaceChildren(...sources.map((s) => el("option", { value: s })));
+}
+
+function filtered() {
+  const q = $("q").value.trim().toLowerCase();
+  const src = $("fSource").value, min = Number($("fMatch").value) || 0;
+  const since = $("fSince").value, loc = $("fLoc").value.trim().toLowerCase();
+  return jobs.filter((j) =>
+    (!activeStatuses.size || activeStatuses.has(j.status || "New")) &&
+    (!src || j.source === src) &&
+    (!min || (j.match ?? 0) >= min) &&
+    (!since || (j.date_found && j.date_found >= since)) &&
+    (!loc || (j.location || "").toLowerCase().includes(loc)) &&
+    (!q || [j.company, j.role, j.location, j.reason, j.notes, j.salary]
+              .some((v) => (v || "").toLowerCase().includes(q))));
+}
+
+function sorted(list) {
+  const { key, dir } = sort;
+  return list.sort((a, b) => {
+    const x = a[key], y = b[key];
+    if (x == null || x === "") return 1;
+    if (y == null || y === "") return -1;
+    return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
+  });
+}
+
+function renderChips() {
+  const counts = {};
+  for (const j of jobs) counts[j.status || "New"] = (counts[j.status || "New"] || 0) + 1;
+  $("statusChips").replaceChildren(...STATUSES.map((s) => {
+    const b = el("button", { type: "button", className: "chip",
+                             textContent: `${s} ${counts[s] || 0}` });
+    b.setAttribute("aria-pressed", activeStatuses.has(s));
+    b.onclick = () => { activeStatuses.has(s) ? activeStatuses.delete(s) : activeStatuses.add(s); render(); };
+    return b;
+  }), el("span", { className: "muted", id: "shown" }));
+}
+
+function render() {
+  renderChips();
+  const list = sorted(filtered());
+  $("shown").textContent = `· showing ${list.length} of ${jobs.length}`;
+  document.querySelectorAll("th[data-key]").forEach((th) => {
+    if (th.dataset.key === sort.key) th.dataset.sort = sort.dir > 0 ? "▲" : "▼";
+    else delete th.dataset.sort;
+  });
+  $("rows").replaceChildren(...list.map(rowFor));
+  $("empty").hidden = list.length > 0;
+  $("empty").textContent = jobs.length ? "No jobs match these filters." :
+    "No jobs yet. The daily run adds them here, or use “Add job”.";
+}
+
+function rowFor(j) {
+  const status = j.status || "New";
+  const sel = el("select", { className: "s-" + status, ariaLabel: "Status" },
+    ...STATUSES.map((s) => el("option", { value: s, textContent: s, selected: s === status })));
+  sel.onchange = () => saveStatus(j, sel.value);
+  const href = safeUrl(j.link);
+  const role = href ? el("a", { href, target: "_blank", rel: "noopener", className: "role", textContent: j.role || "—" })
+                    : el("span", { className: "role", textContent: j.role || "—" });
+  const edit = el("button", { type: "button", textContent: "Edit" });
+  edit.onclick = () => openEditor(j);
+  return el("tr", {},
+    el("td", { textContent: j.date_found || "" }),
+    el("td", { textContent: j.company || "" }),
+    el("td", {}, role),
+    el("td", { textContent: j.location || "" }),
+    el("td", { textContent: j.experience || "" }),
+    el("td", { textContent: j.salary || "" }),
+    el("td", { className: "num", textContent: j.match ?? "" }),
+    el("td", { textContent: j.source || "" }),
+    el("td", {}, sel),
+    el("td", { className: "notes", textContent: j.notes || "" }),
+    el("td", {}, edit));
+}
+
+["q", "fSource", "fMatch", "fSince", "fLoc"].forEach((id) => $(id).addEventListener("input", render));
+$("clearBtn").onclick = () => {
+  ["q", "fSource", "fMatch", "fSince", "fLoc"].forEach((id) => ($(id).value = ""));
+  activeStatuses.clear(); render();
+};
+document.querySelectorAll("th[data-key]").forEach((th) => th.addEventListener("click", () => {
+  const key = th.dataset.key;
+  sort = { key, dir: sort.key === key ? -sort.dir : (key === "date_found" || key === "match" ? -1 : 1) };
+  render();
+}));
+
+// ---------- add / edit / delete ----------
+const form = $("editForm");
+form.elements.status.replaceChildren(...STATUSES.map((s) => el("option", { value: s, textContent: s })));
+
+function openEditor(job) {
+  editing = job;
+  $("editTitle").textContent = job ? `${job.company} — ${job.role}` : "Add job";
+  $("deleteBtn").hidden = !job;
+  $("editError").textContent = "";
+  for (const f of FIELDS) form.elements[f].value = job?.[f] ?? (f === "status" ? "New" : "");
+  if (!job) form.elements.date_found.value = new Date().toISOString().slice(0, 10);
+  const p = job?.score_parts;
+  $("parts").textContent = p ? "Score parts: " + Object.entries(p)
+    .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") || "—" : v}`).join(" · ") : "";
+  $("editor").showModal();
+}
+$("addBtn").onclick = () => openEditor(null);
+$("cancelBtn").onclick = () => $("editor").close();
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const values = {};
+  for (const f of FIELDS) {
+    const v = form.elements[f].value.trim();
+    values[f] = v === "" ? null : f === "match" ? Number(v) : v;
+  }
+  values.status ||= "New";
+  $("saveBtn").disabled = true;
+  const res = editing
+    ? await db.from(TABLE).update(values).eq("job_key", editing.job_key).select().single()
+    : await db.from(TABLE).insert({ ...values, job_key: "manual:" + crypto.randomUUID() }).select().single();
+  $("saveBtn").disabled = false;
+  if (res.error) { $("editError").textContent = res.error.message; return; }
+  if (editing) Object.assign(editing, res.data); else jobs.push(res.data);
+  $("editor").close(); fillSources(); render(); toast("Saved");
+});
+
+$("deleteBtn").onclick = async () => {
+  if (!editing || !confirm(`Delete ${editing.company} — ${editing.role}?`)) return;
+  const { error } = await db.from(TABLE).delete().eq("job_key", editing.job_key);
+  if (error) { $("editError").textContent = error.message; return; }
+  jobs = jobs.filter((j) => j !== editing);
+  $("editor").close(); render(); toast("Deleted");
+};
+</script>
+</body>
+</html>
