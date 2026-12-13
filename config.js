@@ -4,5 +4,5 @@
 window.MYJOB_CONFIG = {
   supabaseUrl: "https://gwyclqnpcyiheluxtdak.supabase.co",
   // Dashboard -> Project Settings -> API -> Project API keys -> "anon public"
-  supabaseAnonKey: "PASTE_ANON_KEY_HERE",
+  supabaseAnonKey: "sb_publishable_ix4ans-Q_xXPbuaOD74_Pg_S_M6TJWB",
 };
