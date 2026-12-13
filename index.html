@@ -89,6 +89,12 @@
   .runs table { min-width: 900px; }
   .runs td { white-space: nowrap; font-variant-numeric: tabular-nums; }
   #runsTotals { margin: 6px 0 10px; }
+  .addportal { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin: 10px 0; }
+  .addportal label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .addportal .grow { flex: 1; min-width: 220px; }
+  .runs td.url { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
+  .runs td.url a { color: var(--accent); }
+  .ok { color: var(--s-offer); }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text);
            color: var(--bg); padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s;
            pointer-events: none; }
@@ -105,6 +111,7 @@
 <body>
 <header>
   <h1>Job Tracker</h1>
+  <button id="portalsBtn" hidden title="Company careers pages checked on every run">Portals</button>
   <button id="runsBtn" hidden title="Past runs, AI tokens and cost">Runs</button>
   <button id="runBtn" class="primary" hidden title="How to run the job search on your Mac">Run now</button>
   <span id="who" class="muted"></span>
@@ -213,6 +220,28 @@
     <div class="actions"><button>Close</button></div>
   </form>
 </dialog>
+<dialog id="portalsDlg" class="wide">
+  <form method="dialog" style="display:block" id="portalsForm">
+    <h2>Careers portals</h2>
+    <p class="muted">Every run checks these pages for open jobs (from the next run after you add
+      one). Paste a company's careers page or its job board. Supported: Workday, OrangeShark,
+      Greenhouse, Lever and Ashby boards, also when embedded in the company's own page.
+      Senior titles are skipped; big boards keep only jobs in the country below or remote.</p>
+    <div class="addportal">
+      <label>Company <input id="pCompany" placeholder="e.g. Vunet"></label>
+      <label class="grow">Careers page URL <input id="pUrl" type="url" placeholder="https://…/careers"></label>
+      <label>Country <input id="pCountry" value="India"></label>
+      <button type="button" class="primary" id="pAdd">Add portal</button>
+    </div>
+    <div id="pError" class="error"></div>
+    <div class="tablewrap runs"><table>
+      <thead><tr><th>Company</th><th>Page</th><th>Country</th><th>Last check</th>
+        <th>Result</th><th>Checked</th><th></th></tr></thead>
+      <tbody id="portalRows"></tbody>
+    </table></div>
+    <div class="actions"><button>Close</button></div>
+  </form>
+</dialog>
 <dialog id="runsDlg" class="wide">
   <form method="dialog" style="display:block">
     <h2>Runs</h2>
@@ -276,7 +305,8 @@ function showSession(session) {
   shownUser = user;
   $("login").hidden = !!user;
   $("app").hidden = !user;
-  $("addBtn").hidden = $("signOutBtn").hidden = $("runBtn").hidden = $("runsBtn").hidden = !user;
+  $("addBtn").hidden = $("signOutBtn").hidden = $("runBtn").hidden = $("runsBtn").hidden =
+    $("portalsBtn").hidden = !user;
   $("who").textContent = user || "";
   if (user) load();
 }
@@ -373,6 +403,62 @@ $("runsBtn").onclick = async () => {
       el("td", { className: "num", textContent: rupees(r.cost_inr) }),
       el("td", { className: "muted", textContent: by || "AI off" }));
   }) : [el("tr", {}, el("td", { colSpan: 11, className: "muted", textContent: "No runs recorded yet." }))]));
+};
+
+// ---------- careers portals ----------
+async function loadPortals() {
+  const { data, error } = await db.from("myjob_portals").select("*").order("id");
+  if (error) { $("pError").textContent = error.message; return; }
+  $("portalRows").replaceChildren(...(data.length ? data.map(portalRow)
+    : [el("tr", {}, el("td", { colSpan: 7, className: "muted", textContent: "No portals yet." }))]));
+}
+
+function portalRow(p) {
+  const href = safeUrl(p.url);
+  const status = p.last_status || "not checked yet — runs next time";
+  const kind = status.startsWith("ok") ? "ok" : status.startsWith("not checked") ? "muted" : "error";
+  const toggle = el("input", { type: "checkbox", checked: p.enabled, title: "Check on every run" });
+  toggle.onchange = async () => {
+    const { error } = await db.from("myjob_portals").update({ enabled: toggle.checked }).eq("id", p.id);
+    if (error) { $("pError").textContent = error.message; toggle.checked = !toggle.checked; }
+    else toast(`${p.company}: ${toggle.checked ? "on" : "paused"}`);
+  };
+  const del = el("button", { type: "button", className: "danger", textContent: "Delete" });
+  del.onclick = async () => {
+    if (!confirm(`Stop tracking ${p.company}? Jobs already found stay in the table.`)) return;
+    const { error } = await db.from("myjob_portals").delete().eq("id", p.id);
+    if (error) $("pError").textContent = error.message; else loadPortals();
+  };
+  return el("tr", {},
+    el("td", { textContent: p.company }),
+    el("td", { className: "url" }, href ? el("a", { href, target: "_blank", rel: "noopener", textContent: p.url }) : p.url),
+    el("td", { textContent: p.country }),
+    el("td", { textContent: p.last_checked_at ? ago(p.last_checked_at) : "—" }),
+    el("td", { className: kind, textContent: status, title: status }),
+    el("td", {}, el("label", { className: "muted" }, toggle, " on")),
+    el("td", {}, del));
+}
+
+function ago(ts) {
+  const s = Math.round((Date.now() - new Date(ts)) / 1000);
+  return s < 3600 ? `${Math.max(1, Math.round(s / 60))} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago`
+       : new Date(ts).toLocaleDateString([], { dateStyle: "medium" });
+}
+
+$("portalsBtn").onclick = () => { $("pError").textContent = ""; $("portalsDlg").showModal(); loadPortals(); };
+$("pAdd").onclick = async () => {
+  $("pError").textContent = "";
+  const company = $("pCompany").value.trim(), url = safeUrl($("pUrl").value.trim());
+  if (!company || !url) { $("pError").textContent = "Enter the company name and a full https:// URL."; return; }
+  const { error } = await db.from("myjob_portals")
+    .insert({ company, url, country: $("pCountry").value.trim() || "India" });
+  if (error) {
+    $("pError").textContent = error.code === "23505" ? "That page is already in the list." : error.message;
+    return;
+  }
+  $("pCompany").value = $("pUrl").value = "";
+  toast(`${company} added — checked on the next run`);
+  loadPortals();
 };
 
 // ---------- filters ----------
