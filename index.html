@@ -210,19 +210,21 @@ function safeUrl(u) {
 }
 
 // ---------- startup & auth ----------
-(async function start() {
+// Runs after the whole script has loaded, so every `let` below is initialised.
+addEventListener("DOMContentLoaded", function start() {
   const cfg = window.MYJOB_CONFIG || {};
   if (!cfg.supabaseUrl || !cfg.supabaseAnonKey || cfg.supabaseAnonKey.startsWith("PASTE_")) {
     $("fatal").textContent = "Set supabaseUrl and supabaseAnonKey in docs/config.js.";
     return;
   }
   db = supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
-  const { data } = await db.auth.getSession();
-  showSession(data.session);
-  db.auth.onAuthStateChange((_e, session) => showSession(session));
-})();
+  // Show the sign-in form at once; switch to the table when Supabase reports a session
+  // (INITIAL_SESSION on load, SIGNED_IN after signing in). Don't block on getSession().
+  showSession(null);
+  db.auth.onAuthStateChange((_e, session) => setTimeout(() => showSession(session), 0));
+});
 
-let shownUser = null;
+let shownUser;  // undefined until the first check, so "signed out" (null) still renders
 function showSession(session) {
   const user = session?.user?.email || null;
   if (user === shownUser) return;
