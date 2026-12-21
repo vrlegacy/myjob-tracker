@@ -125,6 +125,22 @@
   .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
                  padding: 8px 14px; color: var(--muted); }
   .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  .recpick { margin-bottom: 10px; }
+  .recpick-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; }
+  #recBank { margin-left: auto; }
+  .bankcat { margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
+  .skills span.multi { border: 1px solid var(--accent); }
+  .resumecards { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .rcard { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: start; padding: 8px 10px;
+           background: var(--panel); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+  .rcard.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .rcard input { margin-top: 3px; }
+  .rcard .rname { font-weight: 600; overflow-wrap: anywhere; }
+  .rcard .rmeta { grid-column: 2; font-size: 12px; color: var(--muted); }
+  .rcard .rmeta button { padding: 1px 8px; font-size: 12px; margin-left: 4px; }
+  .skills { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+  .skills span { background: var(--chip); border-radius: 999px; padding: 1px 9px; font-size: 12px; }
+  .detail .entry { margin: 6px 0 10px; } .detail .entry .muted { font-size: 12px; }
   .rectools { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-bottom: 8px; }
   .rectools label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
   .rectools input[type=number] { width: 90px; }
@@ -186,13 +202,19 @@
       <button type="button" role="tab" id="tabSearch" aria-selected="true">All searched jobs</button>
     </nav>
     <div id="recView" hidden>
+      <div class="recpick">
+        <div class="recpick-head"><b>Match jobs to these resumes</b>
+          <span class="muted">tick one or more · the AI reads every skill, job and project on each</span>
+          <button type="button" id="recBank" title="All your skills, roles and projects from every resume, duplicates dropped">Profile bank</button>
+          <button type="button" id="recAdd">+ Add resumes</button></div>
+        <div id="recResumes" class="resumecards"></div>
+      </div>
       <div class="rectools">
-        <label>Resume <select id="recResume"></select></label>
         <button type="button" class="primary" id="recRun">Get recommendations</button>
         <label title="Only jobs found in this many days">Found in last (days)
           <input id="recDays" type="number" min="1" max="365" value="30"></label>
         <label title="How many of the best rule-scored jobs the AI compares with the resume">AI compares up to
-          <input id="recCompare" type="number" min="10" max="400" value="120"></label>
+          <input id="recCompare" type="number" min="10" max="400" value="200"></label>
         <label>Recommend <input id="recTop" type="number" min="5" max="200" value="50"></label>
         <label>Max per company <input id="recPer" type="number" min="1" max="50" value="5"></label>
         <label><span>&nbsp;</span><span><input type="checkbox" id="recActed"> show ones I've acted on</span></label>
@@ -201,7 +223,7 @@
       <div class="tablewrap">
         <table>
           <thead><tr>
-            <th>#</th><th>Fit</th><th>Verdict</th><th>Company</th><th>Role</th><th>Location</th>
+            <th>#</th><th>Fit</th><th>Verdict</th><th>Best resume</th><th>Company</th><th>Role</th><th>Location</th>
             <th>Exp. asked</th><th>Why</th><th>Missing</th><th>Status</th><th></th>
           </tr></thead>
           <tbody id="recRows"></tbody>
@@ -334,16 +356,17 @@
 <dialog id="resumesDlg" class="wide">
   <form method="dialog" style="display:block" id="resumesForm">
     <h2>Resumes</h2>
-    <p class="muted">Each resume gets its own recommendations. The AI reads a resume once (years,
-      skills, suited roles) and again only after you change it. Upload several files at once (PDF,
-      TXT or MD; one resume per file) or paste one below.</p>
+    <p class="muted">Add as many resumes as you like: upload several files at once (PDF, TXT or MD;
+      one resume per file) or paste one below. As soon as a resume is added the AI reads it: every
+      skill, each job and internship, each project, education and your years. It reads it again
+      only after you change it.</p>
     <div class="addportal">
       <label class="grow">Upload resumes <input type="file" id="rFiles" multiple
         accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"></label>
     </div>
     <div class="tablewrap runs"><table>
       <thead><tr><th>Name</th><th>Years (AI / yours)</th><th>Max years asked</th><th>Last recommendations</th>
-        <th>AI tokens</th><th>Default</th><th></th></tr></thead>
+        <th>AI tokens</th><th>AI reading</th><th></th></tr></thead>
       <tbody id="resumeRows"></tbody>
     </table></div>
     <div class="resumeform">
@@ -802,13 +825,20 @@ function showTab(rec) {
   $("recView").hidden = !rec; $("searchView").hidden = rec;
   $("tabRec").setAttribute("aria-selected", rec); $("tabSearch").setAttribute("aria-selected", !rec);
   try { localStorage.setItem("myjob.tab", rec ? "rec" : "search"); } catch {}
-  if (rec && $("recResume").value) loadRecs();
+  if (rec) loadRecs();
 }
 $("tabRec").onclick = () => showTab(true);
 $("tabSearch").onclick = () => showTab(false);
 
 // ---------- resumes ----------
 let resumes = [], recs = [], editingResume = null;
+const reading = new Set();      // resume ids the AI is reading right now
+const readFailed = new Map();   // id -> why the AI couldn't read it
+// Resumes ticked in the Recommended tab, remembered in this browser.
+let picked = new Set();
+try { picked = new Set(JSON.parse(localStorage.getItem("myjob.recResumes") || "[]").map(String)); } catch {}
+function savePicked() { try { localStorage.setItem("myjob.recResumes", JSON.stringify([...picked])); } catch {} }
+const pickedResumes = () => resumes.filter((r) => picked.has(String(r.id)));
 
 async function loadResumes() {
   const { data, error } = await db.from("myjob_resumes").select("*").order("id");
@@ -818,11 +848,14 @@ async function loadResumes() {
     return;
   }
   resumes = data;
-  const sel = $("recResume"), keep = sel.value;
-  sel.replaceChildren(...resumes.map((r) => el("option", { value: r.id, textContent: r.name })));
-  const dflt = resumes.find((r) => r.is_default) || resumes[0];
-  sel.value = resumes.some((r) => String(r.id) === keep) ? keep : dflt ? String(dflt.id) : "";
-  renderResumes();
+  for (const id of [...picked]) if (!resumes.some((r) => String(r.id) === id)) picked.delete(id);
+  // Nothing ticked yet: start with the newest resume.
+  if (!picked.size && resumes.length) picked.add(String(resumes[resumes.length - 1].id));
+  savePicked();
+  renderResumes(); renderResumeCards();
+  // Resumes the AI hasn't read yet (just added, or changed): read them now.
+  const unread = resumes.filter((r) => !r.profile && !reading.has(r.id) && !readFailed.has(r.id)).map((r) => r.id);
+  if (unread.length) readResumes(unread);
   if (!loadResumes.done) {  // first load: open the tab used last time
     loadResumes.done = true;
     let tab = resumes.length ? "rec" : "search";
@@ -843,13 +876,8 @@ function renderResumes() {
     del.onclick = async () => {
       if (!confirm(`Delete the resume "${r.name}" and its recommendations?`)) return;
       const { error } = await db.from("myjob_resumes").delete().eq("id", r.id);
-      if (error) $("rError").textContent = error.message; else { if (editingResume?.id === r.id) editResume(null); loadResumes(); }
-    };
-    const star = el("input", { type: "radio", name: "dflt", checked: r.is_default, title: "Selected first" });
-    star.onchange = async () => {
-      await db.from("myjob_resumes").update({ is_default: false }).eq("is_default", true);
-      const { error } = await db.from("myjob_resumes").update({ is_default: true }).eq("id", r.id);
-      if (error) $("rError").textContent = error.message; else loadResumes();
+      if (error) $("rError").textContent = error.message;
+      else { picked.delete(String(r.id)); savePicked(); if (editingResume?.id === r.id) editResume(null); loadResumes(); buildBank(); }
     };
     const ai = r.profile ? r.profile.years : "—";
     const row = el("tr", {},
@@ -858,12 +886,181 @@ function renderResumes() {
       el("td", { textContent: r.max_years ?? "auto" }),
       el("td", { textContent: r.last_recommended_at ? `${ago(r.last_recommended_at)}: ${r.last_result || ""}` : (r.last_result || "never") }),
       el("td", { className: "num", textContent: num(r.tokens_used) }),
-      el("td", {}, star),
+      el("td", {}, readingCell(r)),
       el("td", {}, edit, " ", del));
     row.dataset.id = r.id;
     row.classList.toggle("editing", editingResume?.id === r.id);
     return row;
   }) : [el("tr", {}, el("td", { colSpan: 7, className: "muted", textContent: "No resumes yet." }))]));
+}
+
+function readingCell(r) {
+  if (reading.has(r.id)) return el("span", { className: "muted", textContent: "AI reading…" });
+  if (r.profile) {
+    const b = el("button", { type: "button", textContent: "View" });
+    b.onclick = () => showProfile(r);
+    return b;
+  }
+  const again = el("button", { type: "button", textContent: "Read now" });
+  again.onclick = () => { readFailed.delete(r.id); readResumes([r.id]); };
+  const why = readFailed.get(r.id);
+  return el("span", {}, why ? el("span", { className: "error", title: why, textContent: "failed " }) : null, again);
+}
+
+function profileLine(r) {
+  if (reading.has(r.id)) return "AI is reading it…";
+  const p = r.profile;
+  if (!p) return readFailed.has(r.id) ? `AI couldn't read it: ${readFailed.get(r.id)}` : "Not read by AI yet";
+  const yrs = r.years != null ? `${r.years} yrs (yours; AI: ${p.years})` : `${p.years} yrs`;
+  return `${yrs} · ${(p.skills || []).length} skills · ${(p.experience || []).length} roles · ${(p.projects || []).length} projects`;
+}
+
+function renderResumeCards() {
+  const box = $("recResumes");
+  if (!resumes.length) {
+    box.replaceChildren(el("div", { className: "muted", textContent: "No resumes yet: click “+ Add resumes”." }));
+    return;
+  }
+  box.replaceChildren(...resumes.map((r) => {
+    const on = picked.has(String(r.id));
+    const tick = el("input", { type: "checkbox", checked: on, ariaLabel: `Use ${r.name}` });
+    const card = el("label", { className: "rcard" + (on ? " on" : "") }, tick,
+      el("span", { className: "rname", textContent: r.name }));
+    tick.onchange = () => {
+      tick.checked ? picked.add(String(r.id)) : picked.delete(String(r.id));
+      savePicked(); card.classList.toggle("on", tick.checked); loadRecs();
+    };
+    const meta = el("span", { className: "rmeta", textContent: profileLine(r) });
+    if (r.profile) {
+      const view = el("button", { type: "button", textContent: "AI reading" });
+      view.onclick = (e) => { e.preventDefault(); showProfile(r); };
+      meta.append(view);
+    }
+    card.append(meta);
+    return card;
+  }));
+}
+
+/** Have the AI read these resumes (skills, roles, projects, years), a few at a time. */
+async function readResumes(ids) {
+  ids.forEach((id) => reading.add(id));
+  renderResumes(); renderResumeCards();
+  const one = async (id) => {
+    try {
+      const { error } = await db.functions.invoke("recommend", { body: { action: "read", resume_id: id } });
+      if (error) throw new Error(await invokeError(error));
+      readFailed.delete(id);
+    } catch (e) { readFailed.set(id, e.message); }
+    finally { reading.delete(id); }
+  };
+  const queue = [...ids];
+  await Promise.all(Array.from({ length: Math.min(3, queue.length) }, async () => {
+    while (queue.length) await one(queue.shift());
+  }));
+  const failed = ids.filter((id) => readFailed.has(id));
+  if (failed.length < ids.length) buildBank();
+  if (failed.length) toast(`AI couldn't read ${failed.length} resume${failed.length > 1 ? "s" : ""}: ${readFailed.get(failed[0])}`);
+  else toast(`AI read ${ids.length} resume${ids.length > 1 ? "s" : ""}`);
+  await loadResumes();
+  if (editingResume) editResume(resumes.find((r) => r.id === editingResume.id) || null);
+}
+
+// ---------- profile bank: every resume merged, duplicates dropped ----------
+let bankBuilding = null;
+function buildBank() {
+  // One build at a time; a request made meanwhile runs once the current one ends.
+  if (bankBuilding) { buildBank.again = true; return bankBuilding; }
+  bankBuilding = (async () => {
+    try {
+      const { data, error } = await db.functions.invoke("recommend", { body: { action: "bank" } });
+      if (error) throw new Error(await invokeError(error));
+      if (data.warning) toast(data.warning);
+      else if (!data.unchanged) toast(`Profile bank updated: ${data.skills} skills, ${data.roles} roles, ${data.projects} projects`);
+    } catch (e) { toast("Profile bank not updated: " + e.message); }
+    finally {
+      bankBuilding = null;
+      if (buildBank.again) { buildBank.again = false; buildBank(); }
+    }
+  })();
+  return bankBuilding;
+}
+
+$("recBank").onclick = async () => {
+  if (bankBuilding) { toast("Updating the profile bank…"); await bankBuilding; }
+  const { data, error } = await db.from("myjob_profile_bank").select("*").eq("id", 1).maybeSingle();
+  if (error) { toast(error.message); return; }
+  const b = data?.bank;
+  const names = (ids) => ids.map((id) => resumes.find((r) => r.id === id)?.name || `#${id} (deleted)`).join(", ");
+  const none = (t) => el("p", { className: "muted", textContent: t });
+  if (!b) {
+    $("detailBody").replaceChildren(el("h2", { textContent: "Profile bank" }),
+      none("Empty: add a resume and the AI fills it in."), el("div", { className: "actions" }, el("button", { textContent: "Close" })));
+    $("detailDlg").showModal(); return;
+  }
+  const cats = [...new Set(b.skills.map((x) => x.category))];
+  const skillBlock = cats.flatMap((c) => [
+    el("div", { className: "bankcat", textContent: c }),
+    el("div", { className: "skills" }, ...b.skills.filter((x) => x.category === c).map((x) =>
+      el("span", { className: x.resumes.length > 1 ? "multi" : "",
+                   textContent: x.name + (x.aliases.length ? ` (${x.aliases.join(", ")})` : ""),
+                   title: `In: ${names(x.resumes)}` })))]);
+  const chips = (items) => items?.length ? el("div", { className: "skills" }, ...items.map((t) => el("span", { textContent: t }))) : null;
+  const roles = b.experience.map((x) => el("div", { className: "entry" },
+    el("b", { textContent: `${x.title}${x.company ? " — " + x.company : ""}` }),
+    el("div", { className: "muted", textContent: `${x.start || "?"} – ${x.end || "?"} · ${x.years} yrs · ${x.kind} · in ${names(x.resumes)}` }),
+    x.highlights?.length ? el("ul", {}, ...x.highlights.map((h) => el("li", { textContent: h }))) : null,
+    chips(x.skills)));
+  const projects = b.projects.map((x) => el("div", { className: "entry" },
+    el("b", { textContent: x.name }),
+    el("div", { textContent: x.description }),
+    el("div", { className: "muted", textContent: `in ${names(x.resumes)}` }),
+    chips(x.skills)));
+  $("detailBody").replaceChildren(
+    el("h2", { textContent: "Profile bank" }),
+    el("p", { className: "muted", textContent: `Everything from ${resumes.filter((r) => r.profile).length} resumes, duplicates dropped` +
+      (data.provider ? ` (grouped by ${data.provider})` : " (exact duplicates only — AI grouping didn't run)") +
+      `. Updated ${ago(data.updated_at)}. Skills with a blue edge are on more than one resume; hover for which.` }),
+    el("h3", { textContent: `Skills (${b.skills.length})` }), ...(b.skills.length ? skillBlock : [none("—")]),
+    el("h3", { textContent: `Experience (${b.experience.length})` }), ...(roles.length ? roles : [none("—")]),
+    el("h3", { textContent: `Projects (${b.projects.length})` }), ...(projects.length ? projects : [none("—")]),
+    el("h3", { textContent: "Education" }), b.education.length ? el("ul", {}, ...b.education.map((t) => el("li", { textContent: t }))) : none("—"),
+    b.certifications.length ? el("h3", { textContent: "Certifications" }) : null,
+    b.certifications.length ? el("ul", {}, ...b.certifications.map((t) => el("li", { textContent: t }))) : null,
+    el("div", { className: "actions" }, el("button", { textContent: "Close" })));
+  $("detailDlg").showModal();
+};
+
+function showProfile(r) {
+  const p = r.profile || {};
+  const chips = (items) => items?.length ? el("div", { className: "skills" }, ...items.map((t) => el("span", { textContent: t })))
+                                         : el("p", { className: "muted", textContent: "—" });
+  const none = (t) => el("p", { className: "muted", textContent: t });
+  const roles = (p.experience || []).map((x) => el("div", { className: "entry" },
+    el("b", { textContent: `${x.title}${x.company ? " — " + x.company : ""}` }),
+    el("div", { className: "muted", textContent: `${x.start || "?"} – ${x.end || "?"} · ${x.years} yrs · ${x.kind}` }),
+    x.highlights?.length ? el("ul", {}, ...x.highlights.map((h) => el("li", { textContent: h }))) : null,
+    x.skills?.length ? chips(x.skills) : null));
+  const projects = (p.projects || []).map((x) => {
+    const href = safeUrl(x.link);
+    return el("div", { className: "entry" },
+      el("b", { textContent: x.name }),
+      href ? el("span", {}, " · ", el("a", { href, target: "_blank", rel: "noopener", textContent: "link" })) : null,
+      el("div", { textContent: x.description }),
+      x.skills?.length ? chips(x.skills) : null);
+  });
+  $("detailBody").replaceChildren(
+    el("h2", { textContent: `${r.name} — AI reading` }),
+    el("p", { textContent: p.summary || "" }),
+    el("p", { className: "muted", textContent: `Experience: ${p.years} years (internships count half)` +
+      (r.years != null ? ` · you set ${r.years}` : "") + ` · suited roles: ${(p.target_roles || []).join(", ") || "—"}` }),
+    el("h3", { textContent: `Skills (${(p.skills || []).length})` }), chips(p.skills),
+    el("h3", { textContent: `Experience (${(p.experience || []).length})` }), ...(roles.length ? roles : [none("No roles found.")]),
+    el("h3", { textContent: `Projects (${(p.projects || []).length})` }), ...(projects.length ? projects : [none("No projects found.")]),
+    el("h3", { textContent: "Education" }), p.education?.length ? el("ul", {}, ...p.education.map((t) => el("li", { textContent: t }))) : none("—"),
+    p.certifications?.length ? el("h3", { textContent: "Certifications" }) : null,
+    p.certifications?.length ? el("ul", {}, ...p.certifications.map((t) => el("li", { textContent: t }))) : null,
+    el("div", { className: "actions" }, el("button", { textContent: "Close" })));
+  $("detailDlg").showModal();
 }
 
 function editResume(r) {
@@ -880,6 +1077,7 @@ function editResume(r) {
 }
 $("rNew").onclick = () => editResume(null);
 $("resumesBtn").onclick = () => { editResume(null); $("resumesDlg").showModal(); loadResumes(); };
+$("recAdd").onclick = () => $("resumesBtn").click();
 
 const numOrNull = (v) => (v === "" ? null : Number(v));
 $("rSave").onclick = async () => {
@@ -887,16 +1085,18 @@ $("rSave").onclick = async () => {
   const values = { name: $("rName").value.trim(), content: $("rContent").value.trim(),
                    years: numOrNull($("rYears").value), max_years: numOrNull($("rMax").value),
                    updated_at: new Date().toISOString() };
+  // Changed text: drop the old AI reading, so it is read again right away.
+  if (editingResume && values.content !== (editingResume.content || "").trim()) values.profile = null;
   if (!values.name || values.content.length < 100) {
     $("rError").textContent = "Give it a name and paste the full resume text (at least a few lines)."; return;
   }
-  if (!resumes.length) values.is_default = true;
   const res = editingResume
     ? await db.from("myjob_resumes").update(values).eq("id", editingResume.id).select().single()
     : await db.from("myjob_resumes").insert(values).select().single();
   if (res.error) { $("rError").textContent = res.error.message; return; }
   toast(editingResume ? "Resume saved — run recommendations again to use it" : "Resume added");
-  editResume(res.data); await loadResumes(); $("recResume").value = String(res.data.id);
+  picked.add(String(res.data.id)); savePicked();
+  editResume(res.data); await loadResumes();  // reads it with AI when it has no reading
 };
 
 // PDF text, read in the browser with pdf.js (loaded only when a PDF is uploaded).
@@ -941,41 +1141,53 @@ $("rFiles").onchange = async () => {
       let name = base;
       for (let n = 2; have.some((r) => r.name === name); n++) name = `${base} (${n})`;
       const { data, error } = await db.from("myjob_resumes")
-        .insert({ name, content, is_default: !resumes.length && !added }).select().single();
+        .insert({ name, content }).select().single();
       if (error) throw error;
       have.push({ name, content });
-      added++; last = data;
+      added++; last = data; picked.add(String(data.id));
     } catch (e) { $("rError").textContent += `${f.name}: ${e.message}\n`; }
   }
   $("rFiles").value = "";
   if (added) {
     toast(`${added} resume${added > 1 ? "s" : ""} added` + (added > 1 ? " — showing the last one" : ""));
-    await loadResumes();
+    savePicked();
+    await loadResumes();  // also has the AI read the new ones
     editResume(last);  // fill the form with what was read, to check or change it
   }
 };
 
 // ---------- recommendations ----------
-$("recResume").onchange = () => loadRecs();
 $("recActed").onchange = () => renderRecs();
 
 async function loadRecs() {
-  const id = Number($("recResume").value);
-  if (!id) return;
+  const ids = pickedResumes().map((r) => r.id);
+  if (!ids.length) { recs = []; renderRecs(); return; }
   const { data, error } = await db.from("myjob_matches").select("*, job:myjob_jobs(*)")
-    .eq("resume_id", id).not("rank", "is", null).order("rank");
+    .in("resume_id", ids).not("rank", "is", null);
   if (error) { $("recInfo").textContent = error.message; return; }
-  recs = data.filter((m) => m.job);
+  // One row per job: the resume that fits it best, the others listed in Details.
+  const byJob = new Map();
+  for (const m of data.filter((x) => x.job)) {
+    m.resume = resumes.find((r) => r.id === m.resume_id);
+    const best = byJob.get(m.job_key);
+    if (!best) { byJob.set(m.job_key, { ...m, others: [] }); continue; }
+    if (m.score > best.score) byJob.set(m.job_key, { ...m, others: [...best.others, best] });
+    else best.others.push(m);
+  }
+  recs = [...byJob.values()].sort((a, b) => b.score - a.score || (a.rank ?? 99) - (b.rank ?? 99));
+  recs.forEach((m, i) => { m.place = i + 1; });
   renderRecs();
 }
 
 function recInfo() {
-  const r = resumes.find((x) => String(x.id) === $("recResume").value);
-  if (!r) return "";
-  const when = r.last_recommended_at ? `Last run ${ago(r.last_recommended_at)}: ${r.last_result}.` : "Not run yet for this resume.";
-  const newer = r.last_recommended_at ? jobs.filter((j) => (j.status || "New") === "New" && j.added_at > r.last_recommended_at).length : 0;
-  const skills = r.profile ? ` AI read ${r.profile.years} yrs, ${r.profile.skills.length} skills.` : "";
-  return when + skills + (newer ? ` ${newer} new jobs since — run again to include them.` : "");
+  const chosen = pickedResumes();
+  if (!chosen.length) return resumes.length ? "Tick at least one resume above." : "";
+  return chosen.map((r) => {
+    const when = r.last_recommended_at ? `last run ${ago(r.last_recommended_at)}: ${r.last_result}`
+                                       : (r.last_result && r.last_result.startsWith("comparing") ? r.last_result : "not run yet");
+    const newer = r.last_recommended_at ? jobs.filter((j) => (j.status || "New") === "New" && j.added_at > r.last_recommended_at).length : 0;
+    return `${r.name}: ${when}` + (newer ? ` (${newer} new jobs since)` : "");
+  }).join(" · ");
 }
 
 function renderRecs() {
@@ -985,9 +1197,10 @@ function renderRecs() {
   const list = recs.filter((m) => showActed || (m.job.status || "New") === "New");
   $("recRows").replaceChildren(...list.map(recRow));
   $("recEmpty").hidden = list.length > 0;
-  $("recEmpty").textContent = !resumes.length ? "Add a resume first (Resumes button)."
+  $("recEmpty").textContent = !resumes.length ? "Add a resume first (+ Add resumes)."
+    : !picked.size ? "Tick one or more resumes above."
     : recs.length ? "You've acted on every recommendation. Run again for more."
-    : "No recommendations yet. Click “Get recommendations”.";
+    : "No recommendations yet for these resumes. Click “Get recommendations”.";
 }
 
 function recRow(m) {
@@ -1003,9 +1216,11 @@ function recRow(m) {
   more.onclick = () => showDetail(m);
   const asked = r.min_years == null ? (j.experience || "") : r.max_years ? `${r.min_years}-${r.max_years}` : `${r.min_years}+`;
   return el("tr", {},
-    el("td", { className: "num", textContent: m.rank }),
+    el("td", { className: "num", textContent: m.place }),
     el("td", { className: "num", textContent: m.score }),
     el("td", { className: "v-" + m.verdict, textContent: m.verdict || "" }),
+    el("td", { textContent: (m.resume?.name || "") + (m.others.length ? ` (+${m.others.length})` : ""),
+               title: m.others.map((o) => `${o.resume?.name}: ${o.score}`).join("\n") }),
     el("td", { textContent: j.company || "" }),
     el("td", {}, role),
     el("td", { textContent: j.location || "" }),
@@ -1025,10 +1240,15 @@ function showDetail(m) {
     el("h2", { textContent: `${j.company} — ${j.role}` }),
     el("p", { className: "muted", textContent: `Fit ${m.score}/100 · ${m.verdict} · skills ${Math.round((p.skills || 0) * 100)}% · ` +
       `experience ${Math.round((p.experience || 0) * 100)}% · kind of work ${Math.round((p.role || 0) * 100)}% · read by ${m.provider}` }),
+    el("p", { className: "muted", textContent: `Best match: ${m.resume?.name || "?"}` +
+      (m.others.length ? " · also: " + m.others.map((o) => `${o.resume?.name} ${o.score}`).join(", ") : "") }),
     el("h3", { textContent: "The job" }), el("p", { textContent: r.summary || "" }),
     el("h3", { textContent: "AI's reasoning" }), el("p", { textContent: r.analysis || "" }),
     el("h3", { textContent: "Why it fits" }), list(r.strengths),
     el("h3", { textContent: "Gaps" }), list(r.gaps),
+    el("h3", { textContent: "Your relevant experience" }), list(r.relevant_experience),
+    el("h3", { textContent: "Your relevant projects" }), list(r.relevant_projects),
+    el("h3", { textContent: "Stress in your application" }), list(r.talking_points),
     el("h3", { textContent: "Required skills you have" }), el("p", { textContent: (r.matched_required || []).join(", ") || "—" }),
     el("h3", { textContent: "Required skills you're missing" }), el("p", { textContent: (r.missing_required || []).join(", ") || "—" }),
     el("h3", { textContent: "Nice to have" }), el("p", { textContent:
@@ -1044,29 +1264,33 @@ async function invokeError(error) {
 }
 
 $("recRun").onclick = async () => {
-  const resume_id = Number($("recResume").value);
-  if (!resume_id) { toast("Add a resume first"); $("resumesBtn").click(); return; }
-  const body = { resume_id, lookback_days: Number($("recDays").value), compare: Number($("recCompare").value),
+  const chosen = pickedResumes();
+  if (!chosen.length) { toast(resumes.length ? "Tick at least one resume" : "Add a resume first"); if (!resumes.length) $("resumesBtn").click(); return; }
+  const opts = { lookback_days: Number($("recDays").value), compare: Number($("recCompare").value),
                  top: Number($("recTop").value), per_company: Number($("recPer").value) };
   $("recRun").disabled = true;
   const info = $("recInfo"); info.className = "progress";
-  info.textContent = "Reading the resume and picking jobs to compare…";
   let tokens = 0;
-  try {
-    for (let round = 0; round < 30; round++) {
-      const { data, error } = await db.functions.invoke("recommend", { body });
-      if (error) throw new Error(await invokeError(error));
-      tokens += data.tokens || 0;
-      if (data.done) { toast(`${data.summary} · ${num(tokens)} AI tokens`); break; }
-      const total = data.candidates, left = data.remaining;
-      info.textContent = `Comparing jobs with your resume… ${total - left} of ${total} done (${num(tokens)} tokens so far)`;
-    }
-  } catch (e) {
-    info.className = "error"; info.textContent = "Recommendations failed: " + e.message;
-    $("recRun").disabled = false; return;
+  const done = [], failed = [];
+  for (const [n, r] of chosen.entries()) {
+    const tag = chosen.length > 1 ? `Resume ${n + 1} of ${chosen.length} (${r.name}): ` : "";
+    info.textContent = tag + "reading the resume and picking jobs to compare…";
+    try {
+      for (let round = 0; round < 40; round++) {
+        const { data, error } = await db.functions.invoke("recommend", { body: { resume_id: r.id, ...opts } });
+        if (error) throw new Error(await invokeError(error));
+        tokens += data.tokens || 0;
+        if (data.done) { done.push(`${r.name}: ${data.summary}`); break; }
+        info.textContent = tag + `comparing jobs… ${data.candidates - data.remaining} of ${data.candidates} done (${num(tokens)} tokens so far)`;
+      }
+    } catch (e) { failed.push(`${r.name}: ${e.message}`); }
   }
-  info.className = "muted"; $("recRun").disabled = false;
+  $("recRun").disabled = false;
+  if (failed.length) { info.className = "error"; info.textContent = "Recommendations failed — " + failed.join(" · "); }
+  else info.className = "muted";
+  if (done.length) toast(`${done.join(" · ")} · ${num(tokens)} AI tokens`);
   await loadResumes(); await loadRecs();
+  if (failed.length) { info.className = "error"; info.textContent = "Recommendations failed — " + failed.join(" · "); }
 };
 </script>
 </body>
