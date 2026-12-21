@@ -43,6 +43,7 @@
              grid-template-columns: 2fr repeat(5, minmax(110px, 1fr)) auto; align-items: end; }
   .filters label, .filters .label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
   .multi { position: relative; }
+  #resumeRows tr.editing { background: var(--row-hover); box-shadow: inset 3px 0 var(--accent); }
   .multi summary { list-style: none; cursor: pointer; background: var(--panel); color: var(--text);
                    border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 14px;
                    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -851,7 +852,7 @@ function renderResumes() {
       if (error) $("rError").textContent = error.message; else loadResumes();
     };
     const ai = r.profile ? r.profile.years : "—";
-    return el("tr", {},
+    const row = el("tr", {},
       el("td", { textContent: r.name }),
       el("td", { textContent: `${ai} / ${r.years ?? "—"}` }),
       el("td", { textContent: r.max_years ?? "auto" }),
@@ -859,6 +860,9 @@ function renderResumes() {
       el("td", { className: "num", textContent: num(r.tokens_used) }),
       el("td", {}, star),
       el("td", {}, edit, " ", del));
+    row.dataset.id = r.id;
+    row.classList.toggle("editing", editingResume?.id === r.id);
+    return row;
   }) : [el("tr", {}, el("td", { colSpan: 7, className: "muted", textContent: "No resumes yet." }))]));
 }
 
@@ -867,6 +871,12 @@ function editResume(r) {
   $("rName").value = r?.name || ""; $("rYears").value = r?.years ?? ""; $("rMax").value = r?.max_years ?? "";
   $("rContent").value = r?.content || ""; $("rError").textContent = "";
   $("rSave").textContent = r ? "Save changes" : "Save resume";
+  // Empty years = the AI's reading of the resume; show it, or say it comes on the first run.
+  const ai = r?.profile?.years;
+  $("rYears").placeholder = ai != null ? `AI read: ${ai}` : "auto: AI reads it on the first recommendations";
+  $("rMax").placeholder = ai != null ? `auto: ${Number(ai) + 1}` : "auto: your years + 1";
+  document.querySelectorAll("#resumeRows tr").forEach((tr) =>
+    tr.classList.toggle("editing", !!r && tr.dataset.id === String(r.id)));
 }
 $("rNew").onclick = () => editResume(null);
 $("resumesBtn").onclick = () => { editResume(null); $("resumesDlg").showModal(); loadResumes(); };
@@ -918,19 +928,31 @@ async function fileText(file) {
 $("rFiles").onchange = async () => {
   $("rError").textContent = "";
   const files = [...$("rFiles").files];
-  let added = 0;
+  const have = resumes.map((r) => ({ name: r.name, content: (r.content || "").trim() }));
+  let added = 0, last = null;
   for (const f of files) {
     try {
       const content = await fileText(f);
       if (content.length < 100) throw new Error("no readable text (a scanned PDF? paste the text instead)");
-      const name = f.name.replace(/\.(pdf|txt|md)$/i, "");
-      const { error } = await db.from("myjob_resumes").insert({ name, content, is_default: !resumes.length && !added });
+      const same = have.find((r) => r.content === content);
+      if (same) throw new Error(`already added as "${same.name}"`);
+      // Same file name as another resume: number it, so the list tells them apart.
+      const base = f.name.replace(/\.(pdf|txt|md)$/i, "");
+      let name = base;
+      for (let n = 2; have.some((r) => r.name === name); n++) name = `${base} (${n})`;
+      const { data, error } = await db.from("myjob_resumes")
+        .insert({ name, content, is_default: !resumes.length && !added }).select().single();
       if (error) throw error;
-      added++;
+      have.push({ name, content });
+      added++; last = data;
     } catch (e) { $("rError").textContent += `${f.name}: ${e.message}\n`; }
   }
   $("rFiles").value = "";
-  if (added) { toast(`${added} resume${added > 1 ? "s" : ""} added`); loadResumes(); }
+  if (added) {
+    toast(`${added} resume${added > 1 ? "s" : ""} added` + (added > 1 ? " — showing the last one" : ""));
+    await loadResumes();
+    editResume(last);  // fill the form with what was read, to check or change it
+  }
 };
 
 // ---------- recommendations ----------
