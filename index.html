@@ -41,7 +41,18 @@
   .muted { color: var(--muted); }
   .filters { display: grid; gap: 8px; margin-bottom: 12px;
              grid-template-columns: 2fr repeat(5, minmax(110px, 1fr)) auto; align-items: end; }
-  .filters label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .filters label, .filters .label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .multi { position: relative; }
+  .multi summary { list-style: none; cursor: pointer; background: var(--panel); color: var(--text);
+                   border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 14px;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .multi summary::-webkit-details-marker { display: none; }
+  .multi summary::after { content: " ▾"; color: var(--muted); }
+  .multi > div { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; min-width: 100%;
+                 max-height: 300px; overflow: auto; background: var(--panel); border: 1px solid var(--line);
+                 border-radius: 6px; padding: 6px; box-shadow: 0 6px 20px rgb(0 0 0 / .15); }
+  .multi > div label { display: flex; gap: 6px; align-items: center; padding: 3px 4px; font-size: 13px;
+                       color: var(--text); white-space: nowrap; cursor: pointer; }
   .statusbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
   .chip { background: var(--chip); border-radius: 999px; padding: 2px 10px; font-size: 12px;
           border: 1px solid transparent; cursor: pointer; }
@@ -94,12 +105,42 @@
   .addportal .grow { flex: 1; min-width: 220px; }
   .runs td.url { max-width: 280px; overflow: hidden; text-overflow: ellipsis; }
   .runs td.url a { color: var(--accent); }
+  .runs tr.run { cursor: pointer; }
+  .runs tr.run:hover { background: var(--row-hover); }
+  .runs td.ok { color: var(--s-offer); }
+  .runs tr.detail > td { white-space: normal; background: var(--bg); padding: 10px 14px; }
+  .checks h4 { margin: 10px 0 4px; font-size: 13px; }
+  .checks ul { margin: 0; padding-left: 18px; }
+  .checks li { margin: 2px 0; word-break: break-word; }
+  .checks .stage { color: var(--muted); font-size: 12px; }
+  .checks pre { max-height: 360px; overflow: auto; white-space: pre-wrap; font-size: 12px;
+                background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
   .ok { color: var(--s-offer); }
   #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text);
            color: var(--bg); padding: 8px 14px; border-radius: 6px; opacity: 0; transition: opacity .2s;
            pointer-events: none; }
   #toast.show { opacity: 1; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--line); }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none;
+                 padding: 8px 14px; color: var(--muted); }
+  .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+  .rectools { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; margin-bottom: 8px; }
+  .rectools label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .rectools input[type=number] { width: 90px; }
+  #recInfo { margin: 0 0 10px; }
+  .progress { color: var(--accent); }
+  .v-strong { color: var(--s-offer); font-weight: 600; } .v-good { color: var(--s-applied); }
+  .v-stretch { color: var(--s-interviewing); } .v-poor { color: var(--s-skipped); }
+  td.why { max-width: 340px; } td.gaps { max-width: 220px; color: var(--muted); }
+  .detail { display: grid; gap: 10px; padding: 18px; }
+  .detail h3 { margin: 6px 0 2px; font-size: 13px; color: var(--muted); font-weight: 600; }
+  .detail p, .detail ul { margin: 0; } .detail ul { padding-left: 18px; }
+  .resumeform { display: grid; gap: 8px; grid-template-columns: 2fr 1fr 1fr; margin: 10px 0; }
+  .resumeform label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+  .resumeform .full { grid-column: 1 / -1; }
+  .resumeform textarea { min-height: 180px; font: 12px/1.4 ui-monospace, monospace; }
   @media (max-width: 800px) {
+    .resumeform { grid-template-columns: 1fr; }
     .filters { grid-template-columns: 1fr 1fr; }
     .filters .search { grid-column: 1 / -1; }
     dialog form { grid-template-columns: 1fr; }
@@ -111,6 +152,7 @@
 <body>
 <header>
   <h1>Job Tracker</h1>
+  <button id="resumesBtn" hidden title="Your resumes, used for AI recommendations">Resumes</button>
   <button id="portalsBtn" hidden title="Company careers pages checked on every run">Portals</button>
   <button id="runsBtn" hidden title="Past runs, AI tokens and cost">Runs</button>
   <button id="runBtn" class="primary" hidden title="How to run the job search on your Mac">Run now</button>
@@ -138,11 +180,41 @@
   </form>
 
   <section id="app" hidden>
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" id="tabRec" aria-selected="false">Recommended</button>
+      <button type="button" role="tab" id="tabSearch" aria-selected="true">All searched jobs</button>
+    </nav>
+    <div id="recView" hidden>
+      <div class="rectools">
+        <label>Resume <select id="recResume"></select></label>
+        <button type="button" class="primary" id="recRun">Get recommendations</button>
+        <label title="Only jobs found in this many days">Found in last (days)
+          <input id="recDays" type="number" min="1" max="365" value="30"></label>
+        <label title="How many of the best rule-scored jobs the AI compares with the resume">AI compares up to
+          <input id="recCompare" type="number" min="10" max="400" value="120"></label>
+        <label>Recommend <input id="recTop" type="number" min="5" max="200" value="50"></label>
+        <label>Max per company <input id="recPer" type="number" min="1" max="50" value="5"></label>
+        <label><span>&nbsp;</span><span><input type="checkbox" id="recActed"> show ones I've acted on</span></label>
+      </div>
+      <p id="recInfo" class="muted"></p>
+      <div class="tablewrap">
+        <table>
+          <thead><tr>
+            <th>#</th><th>Fit</th><th>Verdict</th><th>Company</th><th>Role</th><th>Location</th>
+            <th>Exp. asked</th><th>Why</th><th>Missing</th><th>Status</th><th></th>
+          </tr></thead>
+          <tbody id="recRows"></tbody>
+        </table>
+        <div id="recEmpty" class="empty" hidden></div>
+      </div>
+    </div>
+    <div id="searchView">
     <div class="filters">
       <label class="search">Search
         <input id="q" type="search" placeholder="Company, role, location, reason, notes…">
       </label>
-      <label>Source <select id="fSource"><option value="">All</option></select></label>
+      <div class="label">Source <details class="multi" id="fSourceBox">
+        <summary id="fSourceSum">All</summary><div id="fSourceList"></div></details></div>
       <label>Experience <select id="fFit">
         <option value="">All</option>
         <option value="fits">Fits me (hide too high)</option>
@@ -150,7 +222,7 @@
       </select></label>
       <label>Min match <input id="fMatch" type="number" min="0" max="100" step="5" placeholder="0"></label>
       <label>Found since <input id="fSince" type="date"></label>
-      <label>Location <input id="fLoc" type="text" placeholder="e.g. Remote"></label>
+      <label>Location <input id="fLoc" type="text" placeholder="e.g. Bangalore, Remote" title="Several places: separate with commas"></label>
       <button id="clearBtn" type="button">Clear</button>
     </div>
     <div class="statusbar" id="statusChips"></div>
@@ -173,6 +245,7 @@
         <tbody id="rows"></tbody>
       </table>
       <div id="empty" class="empty" hidden></div>
+    </div>
     </div>
   </section>
   <div id="fatal" class="error"></div>
@@ -210,8 +283,9 @@
     <div class="cmd"><code id="cmdFull">cd ~/VR/myjob && scripts/daily.sh</code>
       <button type="button" data-copy="cmdFull">Copy</button></div>
     <p class="muted">Full run: reads new job emails and careers sites, opens each job page,
-      has the AI read years asked and skills (Sarvam, then Gemini), scores, and adds rows to
-      the sheet and this table. Then retrains your taste model. Takes about 5–10 minutes.</p>
+      scores each with rules (no AI cost), and adds rows to the sheet and this table. Then retrains
+      your taste model. Takes about 5–10 minutes. Afterwards, open <b>Recommended</b> and click
+      <b>Get recommendations</b> to have the AI compare the new jobs with your resume.</p>
     <p class="muted">Try it without writing anything:</p>
     <div class="cmd"><code id="cmdDry">cd ~/VR/myjob && uv run myjob run --dry-run</code>
       <button type="button" data-copy="cmdDry">Copy</button></div>
@@ -246,14 +320,49 @@
   <form method="dialog" style="display:block">
     <h2>Runs</h2>
     <div id="runsTotals" class="muted"></div>
+    <p class="muted">Click a run to see which checks failed and passed, and its log.</p>
     <div class="tablewrap runs"><table>
-      <thead><tr><th>When</th><th>Took</th><th>Kind</th><th>Status</th><th>Emails</th>
+      <thead><tr><th>When</th><th>Took</th><th>Kind</th><th>Status</th><th>Passed</th><th>Failed</th><th>Emails</th>
         <th>Jobs found</th><th>Rows added</th><th>AI reads</th><th>Tokens in / out</th>
         <th>Est. cost</th><th>By provider</th></tr></thead>
       <tbody id="runsRows"></tbody>
     </table></div>
     <div class="actions"><button>Close</button></div>
   </form>
+</dialog>
+<dialog id="resumesDlg" class="wide">
+  <form method="dialog" style="display:block" id="resumesForm">
+    <h2>Resumes</h2>
+    <p class="muted">Each resume gets its own recommendations. The AI reads a resume once (years,
+      skills, suited roles) and again only after you change it. Upload several files at once (PDF,
+      TXT or MD; one resume per file) or paste one below.</p>
+    <div class="addportal">
+      <label class="grow">Upload resumes <input type="file" id="rFiles" multiple
+        accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"></label>
+    </div>
+    <div class="tablewrap runs"><table>
+      <thead><tr><th>Name</th><th>Years (AI / yours)</th><th>Max years asked</th><th>Last recommendations</th>
+        <th>AI tokens</th><th>Default</th><th></th></tr></thead>
+      <tbody id="resumeRows"></tbody>
+    </table></div>
+    <div class="resumeform">
+      <label>Name <input id="rName" placeholder="e.g. Backend resume"></label>
+      <label title="Leave empty to use the AI's reading">Your years (optional)
+        <input id="rYears" type="number" min="0" max="50" step="0.5"></label>
+      <label title="Jobs asking for more years are left out. Empty = your years + 1">Max years asked (optional)
+        <input id="rMax" type="number" min="0" max="50" step="0.5"></label>
+      <label class="full">Resume text <textarea id="rContent" placeholder="Paste the resume text"></textarea></label>
+    </div>
+    <div id="rError" class="error"></div>
+    <div class="actions">
+      <button type="button" id="rNew" class="left">New</button>
+      <button type="button" class="primary" id="rSave">Save resume</button>
+      <button>Close</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="detailDlg" class="wide">
+  <form method="dialog" class="detail" id="detailBody"></form>
 </dialog>
 <datalist id="sourceList"></datalist>
 <div id="toast" role="status"></div>
@@ -266,8 +375,12 @@ const FIELDS = ["company", "role", "location", "experience", "salary", "match", 
 const $ = (id) => document.getElementById(id);
 
 let db, jobs = [], editing = null;
-let sort = { key: "date_found", dir: -1 };
+// Sort levels in the order the headers were clicked, most important first.
+// Newest found first breaks any remaining ties.
+let sorts = [];
+const DEFAULT_SORT = { key: "date_found", dir: -1 };
 const activeStatuses = new Set();
+const activeSources = new Set();
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -306,9 +419,9 @@ function showSession(session) {
   $("login").hidden = !!user;
   $("app").hidden = !user;
   $("addBtn").hidden = $("signOutBtn").hidden = $("runBtn").hidden = $("runsBtn").hidden =
-    $("portalsBtn").hidden = !user;
+    $("portalsBtn").hidden = $("resumesBtn").hidden = !user;
   $("who").textContent = user || "";
-  if (user) load();
+  if (user) { load(); loadResumes(); }
 }
 
 $("login").addEventListener("submit", async (e) => {
@@ -348,7 +461,10 @@ async function load() {
 async function saveStatus(job, status) {
   const { error } = await db.from(TABLE).update({ status }).eq("job_key", job.job_key);
   if (error) { toast("Not saved: " + error.message); render(); return; }
-  job.status = status; toast(`${job.company}: ${status}`); render();
+  job.status = status; toast(`${job.company}: ${status}`);
+  for (const j of jobs) if (j.job_key === job.job_key) j.status = status;
+  for (const m of recs) if (m.job?.job_key === job.job_key) m.job.status = status;
+  render(); renderRecs();
 }
 
 // ---------- Run now (shows the command) and run history ----------
@@ -369,13 +485,13 @@ function took(r) {
 }
 
 $("runsBtn").onclick = async () => {
-  $("runsRows").replaceChildren(el("tr", {}, el("td", { colSpan: 11, className: "muted", textContent: "Loading…" })));
+  $("runsRows").replaceChildren(el("tr", {}, el("td", { colSpan: 13, className: "muted", textContent: "Loading…" })));
   $("runsTotals").textContent = "";
   $("runsDlg").showModal();
   const { data, error } = await db.from("myjob_runs").select("*")
     .order("started_at", { ascending: false, nullsFirst: false }).limit(100);
   if (error) {
-    $("runsRows").replaceChildren(el("tr", {}, el("td", { colSpan: 11, className: "error", textContent: error.message })));
+    $("runsRows").replaceChildren(el("tr", {}, el("td", { colSpan: 13, className: "error", textContent: error.message })));
     return;
   }
   const runs = data.filter((r) => r.started_at);
@@ -390,11 +506,13 @@ $("runsBtn").onclick = async () => {
       .map(([n, u]) => `${n}: ${u.calls} calls, ${rupees(u.cost_inr)}`).join(" · ");
     const status = el("td", { textContent: r.status, className: r.status === "failed" ? "error" : "" });
     if (r.error) status.title = r.error;
-    return el("tr", {},
+    const row = el("tr", { className: "run" },
       el("td", { textContent: new Date(r.started_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) }),
       el("td", { textContent: took(r) }),
       el("td", { textContent: r.dry_run ? "dry run" : "real" + (r.no_sites ? " (no sites)" : "") }),
       status,
+      el("td", { className: "num ok", textContent: num(r.passed) }),
+      el("td", { className: "num" + (r.failed ? " error" : ""), textContent: num(r.failed) }),
       el("td", { className: "num", textContent: num(r.emails) }),
       el("td", { className: "num", textContent: num(r.jobs_found) }),
       el("td", { className: "num", textContent: num(r.rows_added) }),
@@ -402,8 +520,37 @@ $("runsBtn").onclick = async () => {
       el("td", { className: "num", textContent: `${num(r.input_tokens)} / ${num(r.output_tokens)}` }),
       el("td", { className: "num", textContent: rupees(r.cost_inr) }),
       el("td", { className: "muted", textContent: by || "AI off" }));
-  }) : [el("tr", {}, el("td", { colSpan: 11, className: "muted", textContent: "No runs recorded yet." }))]));
+    let detail = null;
+    row.onclick = () => {
+      if (detail) { detail.remove(); detail = null; return; }
+      detail = el("tr", { className: "detail" }, el("td", { colSpan: 13 }, runChecks(r)));
+      row.after(detail);
+    };
+    return row;
+  }) : [el("tr", {}, el("td", { colSpan: 13, className: "muted", textContent: "No runs recorded yet." }))]));
 };
+
+const STAGES = { google: "Google", site: "Careers site", page: "Job page", ai: "AI read" };
+function runChecks(r) {
+  const checks = r.checks || [];
+  const box = el("div", { className: "checks" });
+  if (r.error) box.append(el("div", { className: "error", textContent: `Run failed: ${r.error}` }));
+  if (!checks.length && !r.log) {
+    box.append(el("div", { className: "muted", textContent: "No details saved for this run (older runs have totals only)." }));
+    return box;
+  }
+  const list = (items) => el("ul", {}, ...items.map((c) => el("li", {},
+    el("span", { className: "stage", textContent: `${STAGES[c.stage] || c.stage} · ` }),
+    document.createTextNode(c.name + (c.detail ? ` — ${c.detail}` : "")))));
+  const failed = checks.filter((c) => !c.ok), passed = checks.filter((c) => c.ok);
+  box.append(el("h4", { className: failed.length ? "error" : "", textContent: `Failed (${failed.length})` }),
+    failed.length ? list(failed) : el("div", { className: "muted", textContent: "Nothing failed." }));
+  const ok = el("details", {}, el("summary", { textContent: `Passed (${passed.length})` }), list(passed));
+  box.append(ok);
+  if (r.log) box.append(el("details", {}, el("summary", { textContent: "Full log" }),
+    el("pre", { textContent: r.log })));
+  return box;
+}
 
 // ---------- careers portals ----------
 async function loadPortals() {
@@ -464,36 +611,62 @@ $("pAdd").onclick = async () => {
 // ---------- filters ----------
 function fillSources() {
   const sources = [...new Set(jobs.map((j) => j.source).filter(Boolean))].sort();
-  const sel = $("fSource"), keep = sel.value;
-  sel.replaceChildren(el("option", { value: "", textContent: "All" }),
-    ...sources.map((s) => el("option", { value: s, textContent: s })));
-  sel.value = sources.includes(keep) ? keep : "";
-  $("sourceList").replaceChildren(...sources.map((s) => el("option", { value: s })));
+  for (const x of [...activeSources]) if (!sources.includes(x)) activeSources.delete(x);
+  $("fSourceList").replaceChildren(...sources.map((src) => {
+    const box = el("input", { type: "checkbox", checked: activeSources.has(src) });
+    box.onchange = () => { box.checked ? activeSources.add(src) : activeSources.delete(src); render(); };
+    return el("label", {}, box, document.createTextNode(src));
+  }));
+  $("sourceList").replaceChildren(...sources.map((src) => el("option", { value: src })));
+  sourceSummary();
 }
+function sourceSummary() {
+  const n = activeSources.size;
+  $("fSourceSum").textContent = !n ? "All" : n === 1 ? [...activeSources][0] : `${n} sources`;
+}
+// Close the Source list when clicking anywhere else.
+document.addEventListener("click", (e) => {
+  const box = $("fSourceBox");
+  if (box.open && !box.contains(e.target)) box.open = false;
+});
 
 function filtered() {
   const q = $("q").value.trim().toLowerCase();
-  const src = $("fSource").value, min = Number($("fMatch").value) || 0;
-  const since = $("fSince").value, loc = $("fLoc").value.trim().toLowerCase();
+  const min = Number($("fMatch").value) || 0;
+  const since = $("fSince").value;
+  const locs = $("fLoc").value.toLowerCase().split(",").map((x) => x.trim()).filter(Boolean);
   const fit = $("fFit").value;
   return jobs.filter((j) =>
     (!activeStatuses.size || activeStatuses.has(j.status || "New")) &&
-    (!src || j.source === src) &&
+    (!activeSources.size || activeSources.has(j.source)) &&
     (!fit || ((j.experience_fit || "").startsWith("Too high") === (fit === "high"))) &&
     (!min || (j.match ?? 0) >= min) &&
     (!since || (j.date_found && j.date_found >= since)) &&
-    (!loc || (j.location || "").toLowerCase().includes(loc)) &&
+    (!locs.length || locs.some((l) => (j.location || "").toLowerCase().includes(l))) &&
     (!q || [j.company, j.role, j.location, j.reason, j.notes, j.salary]
               .some((v) => (v || "").toLowerCase().includes(q))));
 }
 
+function sortValue(j, key) {
+  // Status sorts in pipeline order (New → Applied → … → Skipped), not alphabetically.
+  if (key === "status") return STATUSES.indexOf(j.status || "New");
+  // Experience like "~0-1", "1+", "0-3": sort by the lowest years it asks for.
+  if (key === "experience") { const m = /\d+(\.\d+)?/.exec(j.experience || ""); return m ? +m[0] : null; }
+  return j[key];
+}
+
+function compareBy(a, b, { key, dir }) {
+  const x = sortValue(a, key), y = sortValue(b, key);
+  const xe = x == null || x === "", ye = y == null || y === "";
+  if (xe || ye) return xe === ye ? 0 : xe ? 1 : -1;  // blanks always last
+  return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
+}
+
 function sorted(list) {
-  const { key, dir } = sort;
+  const order = sorts.some((s) => s.key === DEFAULT_SORT.key) ? sorts : [...sorts, DEFAULT_SORT];
   return list.sort((a, b) => {
-    const x = a[key], y = b[key];
-    if (x == null || x === "") return 1;
-    if (y == null || y === "") return -1;
-    return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * dir;
+    for (const s of order) { const c = compareBy(a, b, s); if (c) return c; }
+    return 0;
   });
 }
 
@@ -506,16 +679,26 @@ function renderChips() {
     b.setAttribute("aria-pressed", activeStatuses.has(s));
     b.onclick = () => { activeStatuses.has(s) ? activeStatuses.delete(s) : activeStatuses.add(s); render(); };
     return b;
-  }), el("span", { className: "muted", id: "shown" }));
+  }), el("span", { className: "muted", id: "shown" }),
+  Object.assign(el("button", { type: "button", className: "chip", id: "resetSort", textContent: "Reset sort ×" }),
+    { onclick: () => { sorts = []; render(); } }));
 }
 
 function render() {
   renderChips();
+  sourceSummary();
   const list = sorted(filtered());
-  $("shown").textContent = `· showing ${list.length} of ${jobs.length}`;
+  const name = (s) => document.querySelector(`th[data-key="${s.key}"]`).textContent.trim() +
+    (s.dir > 0 ? " ↑" : " ↓");
+  $("shown").textContent = `· showing ${list.length} of ${jobs.length}` +
+    (sorts.length ? " · sorted by " + sorts.map(name).join(", then ")
+                  : " · newest first · click headers to sort (click again: reverse, third time: remove)");
+  $("resetSort").hidden = !sorts.length;
   document.querySelectorAll("th[data-key]").forEach((th) => {
-    if (th.dataset.key === sort.key) th.dataset.sort = sort.dir > 0 ? "▲" : "▼";
-    else delete th.dataset.sort;
+    const i = sorts.findIndex((s) => s.key === th.dataset.key);
+    if (i < 0) { delete th.dataset.sort; th.title = "Click to sort by this column"; return; }
+    th.dataset.sort = (sorts[i].dir > 0 ? "▲" : "▼") + (sorts.length > 1 ? i + 1 : "");
+    th.title = "Click: " + (sorts[i].dir === firstDir(th.dataset.key) ? "reverse" : "remove from sort");
   });
   $("rows").replaceChildren(...list.map(rowFor));
   $("empty").hidden = list.length > 0;
@@ -550,14 +733,21 @@ function rowFor(j) {
     el("td", {}, edit));
 }
 
-["q", "fSource", "fFit", "fMatch", "fSince", "fLoc"].forEach((id) => $(id).addEventListener("input", render));
+["q", "fFit", "fMatch", "fSince", "fLoc"].forEach((id) => $(id).addEventListener("input", render));
 $("clearBtn").onclick = () => {
-  ["q", "fSource", "fFit", "fMatch", "fSince", "fLoc"].forEach((id) => ($(id).value = ""));
-  activeStatuses.clear(); render();
+  ["q", "fFit", "fMatch", "fSince", "fLoc"].forEach((id) => ($(id).value = ""));
+  activeStatuses.clear(); activeSources.clear(); fillSources(); render();
 };
+// Dates and match % start with the highest first; text columns start A→Z.
+const firstDir = (key) => key === "date_found" || key === "match" ? -1 : 1;
+// One plain click per step: add the column to the sort, then reverse it, then remove it.
+// Columns stack in the order clicked (first clicked = sorted first).
 document.querySelectorAll("th[data-key]").forEach((th) => th.addEventListener("click", () => {
   const key = th.dataset.key;
-  sort = { key, dir: sort.key === key ? -sort.dir : (key === "date_found" || key === "match" ? -1 : 1) };
+  const existing = sorts.find((s) => s.key === key);
+  if (!existing) sorts.push({ key, dir: firstDir(key) });
+  else if (existing.dir === firstDir(key)) existing.dir = -existing.dir;
+  else sorts = sorts.filter((s) => s !== existing);
   render();
 }));
 
@@ -604,6 +794,257 @@ $("deleteBtn").onclick = async () => {
   if (error) { $("editError").textContent = error.message; return; }
   jobs = jobs.filter((j) => j !== editing);
   $("editor").close(); render(); toast("Deleted");
+};
+
+// ---------- tabs ----------
+function showTab(rec) {
+  $("recView").hidden = !rec; $("searchView").hidden = rec;
+  $("tabRec").setAttribute("aria-selected", rec); $("tabSearch").setAttribute("aria-selected", !rec);
+  try { localStorage.setItem("myjob.tab", rec ? "rec" : "search"); } catch {}
+  if (rec && $("recResume").value) loadRecs();
+}
+$("tabRec").onclick = () => showTab(true);
+$("tabSearch").onclick = () => showTab(false);
+
+// ---------- resumes ----------
+let resumes = [], recs = [], editingResume = null;
+
+async function loadResumes() {
+  const { data, error } = await db.from("myjob_resumes").select("*").order("id");
+  if (error) {
+    $("recInfo").textContent = /relation|does not exist/.test(error.message)
+      ? "Recommendations aren't set up yet: run sql/webapp_recommend.sql in Supabase." : error.message;
+    return;
+  }
+  resumes = data;
+  const sel = $("recResume"), keep = sel.value;
+  sel.replaceChildren(...resumes.map((r) => el("option", { value: r.id, textContent: r.name })));
+  const dflt = resumes.find((r) => r.is_default) || resumes[0];
+  sel.value = resumes.some((r) => String(r.id) === keep) ? keep : dflt ? String(dflt.id) : "";
+  renderResumes();
+  if (!loadResumes.done) {  // first load: open the tab used last time
+    loadResumes.done = true;
+    let tab = resumes.length ? "rec" : "search";
+    try { tab = localStorage.getItem("myjob.tab") || tab; } catch {}
+    showTab(tab === "rec");
+  } else if (!$("recView").hidden) loadRecs();
+  if (!resumes.length) {
+    recs = []; renderRecs();
+    $("recInfo").textContent = "Add a resume (Resumes button) to get AI recommendations.";
+  }
+}
+
+function renderResumes() {
+  $("resumeRows").replaceChildren(...(resumes.length ? resumes.map((r) => {
+    const edit = el("button", { type: "button", textContent: "Edit" });
+    edit.onclick = () => editResume(r);
+    const del = el("button", { type: "button", className: "danger", textContent: "Delete" });
+    del.onclick = async () => {
+      if (!confirm(`Delete the resume "${r.name}" and its recommendations?`)) return;
+      const { error } = await db.from("myjob_resumes").delete().eq("id", r.id);
+      if (error) $("rError").textContent = error.message; else { if (editingResume?.id === r.id) editResume(null); loadResumes(); }
+    };
+    const star = el("input", { type: "radio", name: "dflt", checked: r.is_default, title: "Selected first" });
+    star.onchange = async () => {
+      await db.from("myjob_resumes").update({ is_default: false }).eq("is_default", true);
+      const { error } = await db.from("myjob_resumes").update({ is_default: true }).eq("id", r.id);
+      if (error) $("rError").textContent = error.message; else loadResumes();
+    };
+    const ai = r.profile ? r.profile.years : "—";
+    return el("tr", {},
+      el("td", { textContent: r.name }),
+      el("td", { textContent: `${ai} / ${r.years ?? "—"}` }),
+      el("td", { textContent: r.max_years ?? "auto" }),
+      el("td", { textContent: r.last_recommended_at ? `${ago(r.last_recommended_at)}: ${r.last_result || ""}` : (r.last_result || "never") }),
+      el("td", { className: "num", textContent: num(r.tokens_used) }),
+      el("td", {}, star),
+      el("td", {}, edit, " ", del));
+  }) : [el("tr", {}, el("td", { colSpan: 7, className: "muted", textContent: "No resumes yet." }))]));
+}
+
+function editResume(r) {
+  editingResume = r;
+  $("rName").value = r?.name || ""; $("rYears").value = r?.years ?? ""; $("rMax").value = r?.max_years ?? "";
+  $("rContent").value = r?.content || ""; $("rError").textContent = "";
+  $("rSave").textContent = r ? "Save changes" : "Save resume";
+}
+$("rNew").onclick = () => editResume(null);
+$("resumesBtn").onclick = () => { editResume(null); $("resumesDlg").showModal(); loadResumes(); };
+
+const numOrNull = (v) => (v === "" ? null : Number(v));
+$("rSave").onclick = async () => {
+  $("rError").textContent = "";
+  const values = { name: $("rName").value.trim(), content: $("rContent").value.trim(),
+                   years: numOrNull($("rYears").value), max_years: numOrNull($("rMax").value),
+                   updated_at: new Date().toISOString() };
+  if (!values.name || values.content.length < 100) {
+    $("rError").textContent = "Give it a name and paste the full resume text (at least a few lines)."; return;
+  }
+  if (!resumes.length) values.is_default = true;
+  const res = editingResume
+    ? await db.from("myjob_resumes").update(values).eq("id", editingResume.id).select().single()
+    : await db.from("myjob_resumes").insert(values).select().single();
+  if (res.error) { $("rError").textContent = res.error.message; return; }
+  toast(editingResume ? "Resume saved — run recommendations again to use it" : "Resume added");
+  editResume(res.data); await loadResumes(); $("recResume").value = String(res.data.id);
+};
+
+// PDF text, read in the browser with pdf.js (loaded only when a PDF is uploaded).
+const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  return new Promise((ok, fail) => {
+    const sc = el("script", { src: PDFJS + "pdf.min.js" });
+    sc.onload = () => { pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js"; ok(pdfjsLib); };
+    sc.onerror = () => fail(new Error("could not load the PDF reader"));
+    document.head.append(sc);
+  });
+}
+async function fileText(file) {
+  if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return (await file.text()).trim();
+  const lib = await loadPdfJs();
+  const pdf = await lib.getDocument({ data: await file.arrayBuffer() }).promise;
+  const pages = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const page = await pdf.getPage(i);
+    const content = await page.getTextContent();
+    let line = "", out = [];
+    for (const item of content.items) { line += item.str; if (item.hasEOL) { out.push(line); line = ""; } else line += " "; }
+    out.push(line);
+    pages.push(out.map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean).join("\n"));
+  }
+  return pages.join("\n\n").trim();
+}
+$("rFiles").onchange = async () => {
+  $("rError").textContent = "";
+  const files = [...$("rFiles").files];
+  let added = 0;
+  for (const f of files) {
+    try {
+      const content = await fileText(f);
+      if (content.length < 100) throw new Error("no readable text (a scanned PDF? paste the text instead)");
+      const name = f.name.replace(/\.(pdf|txt|md)$/i, "");
+      const { error } = await db.from("myjob_resumes").insert({ name, content, is_default: !resumes.length && !added });
+      if (error) throw error;
+      added++;
+    } catch (e) { $("rError").textContent += `${f.name}: ${e.message}\n`; }
+  }
+  $("rFiles").value = "";
+  if (added) { toast(`${added} resume${added > 1 ? "s" : ""} added`); loadResumes(); }
+};
+
+// ---------- recommendations ----------
+$("recResume").onchange = () => loadRecs();
+$("recActed").onchange = () => renderRecs();
+
+async function loadRecs() {
+  const id = Number($("recResume").value);
+  if (!id) return;
+  const { data, error } = await db.from("myjob_matches").select("*, job:myjob_jobs(*)")
+    .eq("resume_id", id).not("rank", "is", null).order("rank");
+  if (error) { $("recInfo").textContent = error.message; return; }
+  recs = data.filter((m) => m.job);
+  renderRecs();
+}
+
+function recInfo() {
+  const r = resumes.find((x) => String(x.id) === $("recResume").value);
+  if (!r) return "";
+  const when = r.last_recommended_at ? `Last run ${ago(r.last_recommended_at)}: ${r.last_result}.` : "Not run yet for this resume.";
+  const newer = r.last_recommended_at ? jobs.filter((j) => (j.status || "New") === "New" && j.added_at > r.last_recommended_at).length : 0;
+  const skills = r.profile ? ` AI read ${r.profile.years} yrs, ${r.profile.skills.length} skills.` : "";
+  return when + skills + (newer ? ` ${newer} new jobs since — run again to include them.` : "");
+}
+
+function renderRecs() {
+  if ($("recRun").disabled) return;  // progress text owns the line while running
+  $("recInfo").textContent = recInfo();
+  const showActed = $("recActed").checked;
+  const list = recs.filter((m) => showActed || (m.job.status || "New") === "New");
+  $("recRows").replaceChildren(...list.map(recRow));
+  $("recEmpty").hidden = list.length > 0;
+  $("recEmpty").textContent = !resumes.length ? "Add a resume first (Resumes button)."
+    : recs.length ? "You've acted on every recommendation. Run again for more."
+    : "No recommendations yet. Click “Get recommendations”.";
+}
+
+function recRow(m) {
+  const j = m.job, r = m.result || {};
+  const status = j.status || "New";
+  const sel = el("select", { className: "s-" + status, ariaLabel: "Status" },
+    ...STATUSES.map((s) => el("option", { value: s, textContent: s, selected: s === status })));
+  sel.onchange = () => saveStatus(j, sel.value);
+  const href = safeUrl(j.link);
+  const role = href ? el("a", { href, target: "_blank", rel: "noopener", className: "role", textContent: j.role || "—" })
+                    : el("span", { className: "role", textContent: j.role || "—" });
+  const more = el("button", { type: "button", textContent: "Details" });
+  more.onclick = () => showDetail(m);
+  const asked = r.min_years == null ? (j.experience || "") : r.max_years ? `${r.min_years}-${r.max_years}` : `${r.min_years}+`;
+  return el("tr", {},
+    el("td", { className: "num", textContent: m.rank }),
+    el("td", { className: "num", textContent: m.score }),
+    el("td", { className: "v-" + m.verdict, textContent: m.verdict || "" }),
+    el("td", { textContent: j.company || "" }),
+    el("td", {}, role),
+    el("td", { textContent: j.location || "" }),
+    el("td", { textContent: asked }),
+    el("td", { className: "why", textContent: r.reason || "" }),
+    el("td", { className: "gaps", textContent: (r.missing_required || []).slice(0, 5).join(", ") }),
+    el("td", {}, sel),
+    el("td", {}, more));
+}
+
+function showDetail(m) {
+  const j = m.job, r = m.result || {};
+  const list = (items) => items?.length ? el("ul", {}, ...items.map((t) => el("li", { textContent: t }))) : el("p", { className: "muted", textContent: "—" });
+  const href = safeUrl(j.link);
+  const p = r.parts || {};
+  $("detailBody").replaceChildren(
+    el("h2", { textContent: `${j.company} — ${j.role}` }),
+    el("p", { className: "muted", textContent: `Fit ${m.score}/100 · ${m.verdict} · skills ${Math.round((p.skills || 0) * 100)}% · ` +
+      `experience ${Math.round((p.experience || 0) * 100)}% · kind of work ${Math.round((p.role || 0) * 100)}% · read by ${m.provider}` }),
+    el("h3", { textContent: "The job" }), el("p", { textContent: r.summary || "" }),
+    el("h3", { textContent: "AI's reasoning" }), el("p", { textContent: r.analysis || "" }),
+    el("h3", { textContent: "Why it fits" }), list(r.strengths),
+    el("h3", { textContent: "Gaps" }), list(r.gaps),
+    el("h3", { textContent: "Required skills you have" }), el("p", { textContent: (r.matched_required || []).join(", ") || "—" }),
+    el("h3", { textContent: "Required skills you're missing" }), el("p", { textContent: (r.missing_required || []).join(", ") || "—" }),
+    el("h3", { textContent: "Nice to have" }), el("p", { textContent:
+      [...(r.matched_preferred || []).map((s) => s + " ✓"), ...(r.missing_preferred || [])].join(", ") || "—" }),
+    el("div", { className: "actions" },
+      href ? el("a", { href, target: "_blank", rel: "noopener", textContent: "Open the posting" }) : null,
+      el("button", { textContent: "Close" })));
+  $("detailDlg").showModal();
+}
+
+async function invokeError(error) {
+  try { const body = await error.context.json(); return body.error || error.message; } catch { return error.message; }
+}
+
+$("recRun").onclick = async () => {
+  const resume_id = Number($("recResume").value);
+  if (!resume_id) { toast("Add a resume first"); $("resumesBtn").click(); return; }
+  const body = { resume_id, lookback_days: Number($("recDays").value), compare: Number($("recCompare").value),
+                 top: Number($("recTop").value), per_company: Number($("recPer").value) };
+  $("recRun").disabled = true;
+  const info = $("recInfo"); info.className = "progress";
+  info.textContent = "Reading the resume and picking jobs to compare…";
+  let tokens = 0;
+  try {
+    for (let round = 0; round < 30; round++) {
+      const { data, error } = await db.functions.invoke("recommend", { body });
+      if (error) throw new Error(await invokeError(error));
+      tokens += data.tokens || 0;
+      if (data.done) { toast(`${data.summary} · ${num(tokens)} AI tokens`); break; }
+      const total = data.candidates, left = data.remaining;
+      info.textContent = `Comparing jobs with your resume… ${total - left} of ${total} done (${num(tokens)} tokens so far)`;
+    }
+  } catch (e) {
+    info.className = "error"; info.textContent = "Recommendations failed: " + e.message;
+    $("recRun").disabled = false; return;
+  }
+  info.className = "muted"; $("recRun").disabled = false;
+  await loadResumes(); await loadRecs();
 };
 </script>
 </body>
